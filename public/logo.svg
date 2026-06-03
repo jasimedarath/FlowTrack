@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 48" role="img" aria-label="FlowTrack">
+  <defs>
+    <linearGradient id="g" x1="6" y1="9" x2="42" y2="39">
+      <stop stop-color="#6366f1"/>
+      <stop offset="1" stop-color="#a855f7"/>
+    </linearGradient>
+  </defs>
+  <rect width="48" height="48" rx="10" fill="#0f1220"/>
+  <path d="M8 10l20 14L8 38V10z" fill="url(#g)" opacity=".92"/>
+  <path d="M20 31.5l7.2 7.2L43 16.2" fill="none" stroke="url(#g)" stroke-linecap="round" stroke-linejoin="round" stroke-width="6"/>
+  <text x="62" y="31" fill="#fff" font-family="Inter, Arial, sans-serif" font-size="20" font-weight="700">FlowTrack</text>
+</svg>

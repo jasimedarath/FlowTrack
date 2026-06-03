@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Swing Trade Tracker</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="page-shell">
+    <div class="topbar" id="topbar" hidden>
+      <button type="button" class="ghost-button compact" id="logout-button">Log Out</button>
+    </div>
+
+    <section class="auth-shell" id="auth-shell">
+      <div class="auth-card">
+        <h1 class="auth-title">Swing Trade Tracker</h1>
+        <p class="hero-text auth-subtitle">Journal your setups, exits, and performance in one focused workspace.</p>
+        <form id="auth-form" class="trade-form">
+          <div class="form-grid">
+            <label>
+              Email / Username
+              <input type="text" id="auth-email" name="email" autocomplete="username" required>
+            </label>
+            <label>
+              Password
+              <input type="password" id="auth-password" name="password" autocomplete="current-password" required>
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="primary-button">Login</button>
+          </div>
+        </form>
+        <p class="auth-message" id="auth-message"></p>
+      </div>
+    </section>
+
+    <div id="app-shell" hidden>
+      <nav class="app-nav" aria-label="App Sections">
+        <button type="button" class="app-nav-button active" data-app-view="dashboard">Dashboard</button>
+        <button type="button" class="app-nav-button" data-app-view="trades">Trades</button>
+        <button type="button" class="app-nav-button" data-app-view="finance">Finance</button>
+      </nav>
+
+      <main class="dashboard">
+        <section class="panel dashboard-overview-panel" data-app-section="dashboard">
+          <div class="panel-heading">
+            <div>
+              <p class="panel-kicker">Overview</p>
+              <h2>Your money and trading snapshot</h2>
+            </div>
+            <span class="panel-badge" id="dashboard-health-badge">Ready</span>
+          </div>
+          <div class="overview-strip">
+            <article class="overview-chip">
+              <span class="overview-label">Open Trades</span>
+              <strong id="overview-open-trades">0</strong>
+            </article>
+            <article class="overview-chip">
+              <span class="overview-label">Closed Trades</span>
+              <strong id="overview-closed-trades">0</strong>
+            </article>
+            <article class="overview-chip">
+              <span class="overview-label">Finance Tables</span>
+              <strong id="overview-finance-tables">0</strong>
+            </article>
+            <article class="overview-chip">
+              <span class="overview-label">Net Cash Gap</span>
+              <strong id="overview-cash-gap">0.00</strong>
+            </article>
+          </div>
+        </section>
+
+        <section class="panel form-panel" data-app-section="trades">
+          <div class="panel-heading">
+            <div>
+              <p class="panel-kicker">New Position</p>
+              <h2>Enter swing trade</h2>
+            </div>
+            <span class="panel-badge" id="storage-badge">Ready</span>
+          </div>
+
+          <form id="trade-form" class="trade-form">
+            <div class="form-grid">
+              <label>
+                Stock name / Symbol
+                <input type="text" id="symbol" name="symbol" required>
+              </label>
+              <label>
+                Entry price
+                <input type="number" id="entryPrice" name="entryPrice" min="0" step="0.01" required>
+              </label>
+              <label>
+                Quantity
+                <input type="number" id="quantity" name="quantity" min="1" step="1" required>
+              </label>
+              <label>
+                Platform / Broker
+                <select id="platform" name="platform" required>
+                  <option value="Upstox">Upstox</option>
+                  <option value="Zerodha">Zerodha</option>
+                  <option value="Groww">Groww</option>
+                  <option value="Angel One">Angel One</option>
+                  <option value="Dhan">Dhan</option>
+                  <option value="FYERS">FYERS</option>
+                  <option value="5paisa">5paisa</option>
+                  <option value="ICICI Direct">ICICI Direct</option>
+                  <option value="Kotak Securities">Kotak Securities</option>
+                  <option value="Motilal Oswal">Motilal Oswal</option>
+                  <option value="HDFC Sky">HDFC Sky</option>
+                  <option value="Custom">Custom</option>
+                </select>
+              </label>
+              <label id="custom-platform-wrap" hidden>
+                Custom broker
+                <input type="text" id="customPlatform" name="customPlatform">
+              </label>
+              <label>
+                Entry fees
+                <input type="number" id="entryFees" name="entryFees" min="0" step="0.01" required>
+              </label>
+              <label>
+                Entry date
+                <input type="date" id="entryDate" name="entryDate" required>
+              </label>
+              <label>
+                Stop-loss
+                <input type="number" id="stopLoss" name="stopLoss" min="0" step="0.01">
+              </label>
+              <label>
+                Target price
+                <input type="number" id="targetPrice" name="targetPrice" min="0" step="0.01">
+              </label>
+              <label>
+                Setup
+                <input type="text" id="setup" name="setup">
+              </label>
+              <label>
+                Conviction (1-5)
+                <input type="number" id="conviction" name="conviction" min="1" max="5" step="1">
+              </label>
+            </div>
+
+            <label>
+              Thesis / notes
+              <textarea id="notes" name="notes" rows="4"></textarea>
+            </label>
+
+            <div class="form-actions">
+              <button type="submit" class="primary-button">Save Trade</button>
+              <a class="secondary-button compact external-link" id="brokerage-link" href="https://upstox.com/calculator/brokerage-calculator/" target="_blank" rel="noreferrer">Open Brokerage Calculator</a>
+            </div>
+          </form>
+        </section>
+
+        <section class="panel stats-panel" data-app-section="dashboard">
+          <div class="panel-heading">
+            <div>
+              <p class="panel-kicker">Trading Overview</p>
+              <h2>Performance at a glance</h2>
+            </div>
+          </div>
+          <div class="stats-grid" id="stats-grid"></div>
+        </section>
+
+        <section class="panel stats-panel finance-summary-panel" data-app-section="dashboard">
+          <div class="panel-heading">
+            <div>
+              <p class="panel-kicker">Finance Overview</p>
+              <h2>Balances, dues, and investments</h2>
+            </div>
+          </div>
+          <div class="stats-grid finance-stats-grid" id="finance-stats-grid"></div>
+        </section>
+
+        <section class="panel graph-panel" data-app-section="dashboard">
+          <div class="panel-heading">
+            <div>
+              <p class="panel-kicker">Performance Glimpse</p>
+              <h2>Visual performance</h2>
+            </div>
+          </div>
+          <div class="graphs-grid">
+            <div class="graph-card">
+              <h3>Cumulative P&amp;L</h3>
+              <div id="equity-curve" class="graph-box"></div>
+            </div>
+            <div class="graph-card">
+              <h3>Monthly P&amp;L</h3>
+              <div id="monthly-bars" class="graph-box"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel open-panel" data-app-section="trades">
+          <div class="panel-heading">
+            <div>
+              <p class="panel-kicker">Active Trades</p>
+              <h2>Positions still open</h2>
+            </div>
+          </div>
+          <div id="open-trades" class="trade-list empty-state"></div>
+        </section>
+
+        <section class="panel insights-panel" data-app-section="dashboard">
+          <div class="panel-heading">
+            <div>
+              <p class="panel-kicker">Performance Review</p>
+              <h2>What your journal is saying</h2>
+            </div>
+          </div>
+          <div id="insights" class="insights-grid"></div>
+        </section>
+
+        <section class="panel history-panel" data-app-section="trades">
+          <div class="panel-heading">
+            <div>
+              <p class="panel-kicker">Trade History</p>
+              <h2>Closed trades</h2>
+            </div>
+            <div class="toolbar">
+              <button type="button" class="secondary-button compact" id="email-backup">Email Backup</button>
+              <button type="button" class="secondary-button compact" id="export-json">Export JSON</button>
+              <button type="button" class="secondary-button compact" id="export-csv">Export CSV</button>
+            </div>
+          </div>
+          <div id="closed-trades" class="trade-list empty-state"></div>
+        </section>
+
+        <section class="panel finance-panel" data-app-section="finance">
+          <div class="panel-heading">
+            <div>
+              <p class="panel-kicker">Finance Workspace</p>
+              <h2>Money, balances, investments, and cards</h2>
+            </div>
+            <div class="toolbar">
+              <button type="button" class="secondary-button compact" id="load-finance-templates">Load Starter Tables</button>
+              <button type="button" class="primary-button compact" id="open-finance-table-dialog">Create Table</button>
+            </div>
+          </div>
+
+          <div id="finance-sections" class="finance-sections"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <dialog id="exit-dialog">
+    <form method="dialog" id="exit-form" class="dialog-form">
+      <div class="dialog-header">
+        <div>
+          <p class="panel-kicker">Exit Trade</p>
+          <h2 id="exit-title">Close position</h2>
+        </div>
+        <button type="button" class="icon-button" id="close-dialog" aria-label="Close">x</button>
+      </div>
+
+      <div class="form-grid">
+        <label>
+          Exit price
+          <input type="number" id="exitPrice" name="exitPrice" min="0" step="0.01" required>
+        </label>
+        <label>
+          Exit fees
+          <input type="number" id="exitFees" name="exitFees" min="0" step="0.01" required>
+        </label>
+        <label>
+          Exit date
+          <input type="date" id="exitDate" name="exitDate" required>
+        </label>
+        <label>
+          Outcome tag
+          <select id="outcomeTag" name="outcomeTag">
+            <option value="Target hit">Target hit</option>
+            <option value="Stopped out">Stopped out</option>
+            <option value="Manual exit">Manual exit</option>
+            <option value="Partial / scale out">Partial / scale out</option>
+          </select>
+        </label>
+      </div>
+
+      <label>
+        Exit notes
+        <textarea id="exitNotes" name="exitNotes" rows="4" placeholder="How well did you follow the plan?"></textarea>
+      </label>
+
+      <div class="form-actions">
+        <button type="submit" class="primary-button">Save Exit</button>
+        <button type="button" class="ghost-button" id="cancel-exit">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="finance-dialog">
+    <form method="dialog" id="finance-entry-form" class="dialog-form">
+      <div class="dialog-header">
+        <div>
+          <p class="panel-kicker">Finance Entry</p>
+          <h2 id="finance-entry-title">Add entry</h2>
+        </div>
+        <button type="button" class="icon-button" id="close-finance-dialog" aria-label="Close">x</button>
+      </div>
+
+      <div id="finance-entry-fields" class="form-grid"></div>
+
+      <div class="form-actions">
+        <button type="submit" class="primary-button">Save Entry</button>
+        <button type="button" class="ghost-button" id="cancel-finance-entry">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="finance-table-dialog">
+    <form method="dialog" id="finance-table-form" class="dialog-form">
+      <div class="dialog-header">
+        <div>
+          <p class="panel-kicker">Finance Table</p>
+          <h2 id="finance-table-title">Create table</h2>
+        </div>
+        <button type="button" class="icon-button" id="close-finance-table-dialog" aria-label="Close">x</button>
+      </div>
+
+      <div class="form-grid">
+        <label>
+          Table name
+          <input type="text" id="financeSectionName" name="financeSectionName" required>
+        </label>
+        <label>
+          Columns
+          <input type="text" id="financeColumns" name="financeColumns" placeholder="Name, Amount, Notes" required>
+        </label>
+      </div>
+
+      <div class="form-actions">
+        <button type="submit" class="primary-button">Save Table</button>
+        <button type="button" class="ghost-button" id="cancel-finance-table">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <template id="trade-card-template">
+    <article class="trade-card-item">
+      <div class="trade-header">
+        <div>
+          <h3 class="trade-symbol"></h3>
+          <p class="trade-meta"></p>
+        </div>
+        <span class="trade-pill"></span>
+      </div>
+      <div class="trade-metrics"></div>
+      <p class="trade-notes"></p>
+      <div class="trade-actions"></div>
+    </article>
+  </template>
+
+  <script src="config.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

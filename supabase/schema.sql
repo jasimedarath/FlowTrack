@@ -1,0 +1,287 @@
+create extension if not exists pgcrypto;
+
+create type public.project_role as enum ('owner', 'admin', 'member', 'viewer');
+create type public.task_status as enum ('pending', 'in_progress', 'done', 'delayed');
+
+create table if not exists public.projects (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  description text,
+  owner_id uuid not null references auth.users(id) on delete cascade,
+  version text default 'v1.0',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.project_members (
+  project_id uuid not null references public.projects(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  role public.project_role not null default 'member',
+  primary key (project_id, user_id)
+);
+
+create table if not exists public.tasks (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id) on delete cascade,
+  title text not null,
+  description text,
+  status public.task_status not null default 'pending',
+  assignee_id uuid references auth.users(id) on delete set null,
+  due_date date,
+  version_tag text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.versions (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id) on delete cascade,
+  tag text not null,
+  notes text,
+  created_at timestamptz not null default now(),
+  unique (project_id, tag)
+);
+
+create index if not exists project_members_user_id_idx on public.project_members (user_id);
+create index if not exists tasks_project_id_idx on public.tasks (project_id);
+create index if not exists tasks_assignee_id_idx on public.tasks (assignee_id);
+create index if not exists versions_project_id_idx on public.versions (project_id);
+
+create or replace function public.get_project_role(target_project_id uuid)
+returns public.project_role
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select pm.role
+  from public.project_members pm
+  where pm.project_id = target_project_id
+    and pm.user_id = auth.uid()
+  limit 1;
+$$;
+
+create or replace function public.can_read_project(target_project_id uuid)
+returns boolean
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select public.get_project_role(target_project_id) is not null;
+$$;
+
+create or replace function public.can_edit_tasks(target_project_id uuid)
+returns boolean
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select public.get_project_role(target_project_id) in ('owner', 'admin', 'member');
+$$;
+
+create or replace function public.can_manage_project(target_project_id uuid)
+returns boolean
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select public.get_project_role(target_project_id) in ('owner', 'admin');
+$$;
+
+create or replace function public.is_project_owner(target_project_id uuid)
+returns boolean
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select public.get_project_role(target_project_id) = 'owner';
+$$;
+
+create or replace function public.create_owner_membership()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.project_members (project_id, user_id, role)
+  values (new.id, new.owner_id, 'owner')
+  on conflict (project_id, user_id) do update set role = 'owner';
+
+  if new.version is not null and length(trim(new.version)) > 0 then
+    insert into public.versions (project_id, tag, notes)
+    values (new.id, new.version, 'Initial version')
+    on conflict do nothing;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists projects_create_owner_membership on public.projects;
+create trigger projects_create_owner_membership
+after insert on public.projects
+for each row execute function public.create_owner_membership();
+
+create or replace function public.guard_owner_membership()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if old.role = 'owner' and new.role <> 'owner' and auth.uid() <> old.user_id then
+    raise exception 'Only an owner can transfer owner role.';
+  end if;
+  if new.role = 'owner' and auth.uid() <> (select owner_id from public.projects where id = new.project_id) then
+    raise exception 'Only the project owner can assign owner role.';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists project_members_guard_owner on public.project_members;
+create trigger project_members_guard_owner
+before update on public.project_members
+for each row execute function public.guard_owner_membership();
+
+create or replace function public.list_project_members(target_project_id uuid)
+returns table(project_id uuid, user_id uuid, role public.project_role, email text)
+language sql
+security definer
+set search_path = public, auth
+stable
+as $$
+  select pm.project_id, pm.user_id, pm.role, u.email::text
+  from public.project_members pm
+  join auth.users u on u.id = pm.user_id
+  where pm.project_id = target_project_id
+    and public.can_read_project(target_project_id);
+$$;
+
+create or replace function public.invite_project_member_by_email(
+  target_project_id uuid,
+  invite_email text,
+  invite_role public.project_role
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  invited_user_id uuid;
+begin
+  if not public.can_manage_project(target_project_id) then
+    raise exception 'Only owners and admins can invite members.';
+  end if;
+
+  if invite_role = 'owner' then
+    raise exception 'Owner role cannot be assigned through invite.';
+  end if;
+
+  select id into invited_user_id
+  from auth.users
+  where lower(email) = lower(invite_email)
+  limit 1;
+
+  if invited_user_id is null then
+    raise exception 'No Supabase user found for that email.';
+  end if;
+
+  insert into public.project_members (project_id, user_id, role)
+  values (target_project_id, invited_user_id, invite_role)
+  on conflict (project_id, user_id) do update set role = excluded.role;
+end;
+$$;
+
+alter table public.projects enable row level security;
+alter table public.project_members enable row level security;
+alter table public.tasks enable row level security;
+alter table public.versions enable row level security;
+
+drop policy if exists "Project members can view projects" on public.projects;
+create policy "Project members can view projects"
+on public.projects for select to authenticated
+using (public.can_read_project(id));
+
+drop policy if exists "Users can create owned projects" on public.projects;
+create policy "Users can create owned projects"
+on public.projects for insert to authenticated
+with check (owner_id = auth.uid());
+
+drop policy if exists "Admins can update projects" on public.projects;
+create policy "Admins can update projects"
+on public.projects for update to authenticated
+using (public.can_manage_project(id))
+with check (public.can_manage_project(id));
+
+drop policy if exists "Owners can delete projects" on public.projects;
+create policy "Owners can delete projects"
+on public.projects for delete to authenticated
+using (public.is_project_owner(id));
+
+drop policy if exists "Members can view memberships" on public.project_members;
+create policy "Members can view memberships"
+on public.project_members for select to authenticated
+using (public.can_read_project(project_id));
+
+drop policy if exists "Managers can add memberships" on public.project_members;
+create policy "Managers can add memberships"
+on public.project_members for insert to authenticated
+with check (public.can_manage_project(project_id) and role <> 'owner');
+
+drop policy if exists "Managers can update memberships" on public.project_members;
+create policy "Managers can update memberships"
+on public.project_members for update to authenticated
+using (public.can_manage_project(project_id))
+with check (public.can_manage_project(project_id) and role <> 'owner');
+
+drop policy if exists "Owners can remove memberships" on public.project_members;
+create policy "Owners can remove memberships"
+on public.project_members for delete to authenticated
+using (public.is_project_owner(project_id) and role <> 'owner');
+
+drop policy if exists "Members can view tasks" on public.tasks;
+create policy "Members can view tasks"
+on public.tasks for select to authenticated
+using (public.can_read_project(project_id));
+
+drop policy if exists "Task editors can create tasks" on public.tasks;
+create policy "Task editors can create tasks"
+on public.tasks for insert to authenticated
+with check (public.can_edit_tasks(project_id));
+
+drop policy if exists "Task editors can update tasks" on public.tasks;
+create policy "Task editors can update tasks"
+on public.tasks for update to authenticated
+using (public.can_edit_tasks(project_id))
+with check (public.can_edit_tasks(project_id));
+
+drop policy if exists "Task editors can delete tasks" on public.tasks;
+create policy "Task editors can delete tasks"
+on public.tasks for delete to authenticated
+using (public.can_edit_tasks(project_id));
+
+drop policy if exists "Members can view versions" on public.versions;
+create policy "Members can view versions"
+on public.versions for select to authenticated
+using (public.can_read_project(project_id));
+
+drop policy if exists "Managers can create versions" on public.versions;
+create policy "Managers can create versions"
+on public.versions for insert to authenticated
+with check (public.can_manage_project(project_id));
+
+drop policy if exists "Managers can update versions" on public.versions;
+create policy "Managers can update versions"
+on public.versions for update to authenticated
+using (public.can_manage_project(project_id))
+with check (public.can_manage_project(project_id));
+
+drop policy if exists "Managers can delete versions" on public.versions;
+create policy "Managers can delete versions"
+on public.versions for delete to authenticated
+using (public.can_manage_project(project_id));
