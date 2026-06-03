@@ -42,6 +42,12 @@ create table if not exists public.tasks (
   created_at timestamptz not null default now()
 );
 
+alter table public.tasks
+alter column status type text using status::text;
+
+alter table public.tasks
+alter column status set default 'pending';
+
 create table if not exists public.versions (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects(id) on delete cascade,
@@ -51,10 +57,34 @@ create table if not exists public.versions (
   unique (project_id, tag)
 );
 
+create table if not exists public.project_statuses (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id) on delete cascade,
+  key text not null,
+  label text not null,
+  color text not null default '#a78bfa',
+  position integer not null default 100,
+  created_at timestamptz not null default now(),
+  unique (project_id, key)
+);
+
 create index if not exists project_members_user_id_idx on public.project_members (user_id);
 create index if not exists tasks_project_id_idx on public.tasks (project_id);
 create index if not exists tasks_assignee_id_idx on public.tasks (assignee_id);
 create index if not exists versions_project_id_idx on public.versions (project_id);
+create index if not exists project_statuses_project_id_idx on public.project_statuses (project_id);
+
+insert into public.project_statuses (project_id, key, label, color, position)
+select p.id, defaults.key, defaults.label, defaults.color, defaults.position
+from public.projects p
+cross join (
+  values
+    ('pending', 'Pending', '#a78bfa', 10),
+    ('in_progress', 'In Progress', '#60a5fa', 20),
+    ('done', 'Done', '#34d399', 30),
+    ('delayed', 'Delayed', '#fb7185', 40)
+) as defaults(key, label, color, position)
+on conflict (project_id, key) do nothing;
 
 create or replace function public.get_project_role(target_project_id uuid)
 returns public.project_role
@@ -126,6 +156,14 @@ begin
     values (new.id, new.version, 'Initial version')
     on conflict do nothing;
   end if;
+
+  insert into public.project_statuses (project_id, key, label, color, position)
+  values
+    (new.id, 'pending', 'Pending', '#a78bfa', 10),
+    (new.id, 'in_progress', 'In Progress', '#60a5fa', 20),
+    (new.id, 'done', 'Done', '#34d399', 30),
+    (new.id, 'delayed', 'Delayed', '#fb7185', 40)
+  on conflict do nothing;
 
   return new;
 end;
@@ -242,6 +280,7 @@ alter table public.projects enable row level security;
 alter table public.project_members enable row level security;
 alter table public.tasks enable row level security;
 alter table public.versions enable row level security;
+alter table public.project_statuses enable row level security;
 
 drop policy if exists "Project members can view projects" on public.projects;
 create policy "Project members can view projects"
@@ -325,4 +364,25 @@ with check (public.can_manage_project(project_id));
 drop policy if exists "Managers can delete versions" on public.versions;
 create policy "Managers can delete versions"
 on public.versions for delete to authenticated
+using (public.can_manage_project(project_id));
+
+drop policy if exists "Members can view statuses" on public.project_statuses;
+create policy "Members can view statuses"
+on public.project_statuses for select to authenticated
+using (public.can_read_project(project_id));
+
+drop policy if exists "Managers can create statuses" on public.project_statuses;
+create policy "Managers can create statuses"
+on public.project_statuses for insert to authenticated
+with check (public.can_manage_project(project_id));
+
+drop policy if exists "Managers can update statuses" on public.project_statuses;
+create policy "Managers can update statuses"
+on public.project_statuses for update to authenticated
+using (public.can_manage_project(project_id))
+with check (public.can_manage_project(project_id));
+
+drop policy if exists "Managers can delete statuses" on public.project_statuses;
+create policy "Managers can delete statuses"
+on public.project_statuses for delete to authenticated
 using (public.can_manage_project(project_id));

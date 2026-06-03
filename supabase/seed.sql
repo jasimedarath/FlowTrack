@@ -36,7 +36,7 @@ membership as (
   returning project_id
 )
 insert into public.tasks (project_id, title, description, status, assignee_id, due_date, version_tag)
-select created_project.id, task.title, task.description, task.status::public.task_status, task.assignee_id, task.due_date, task.version_tag
+select created_project.id, task.title, task.description, task.status, task.assignee_id, task.due_date, task.version_tag
 from created_project
 cross join owner_user
 left join member_user on true

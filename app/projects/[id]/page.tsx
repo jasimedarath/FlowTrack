@@ -1,15 +1,24 @@
 "use client";
 
-import { BarChart3, Plus, Trash2, Users, Workflow } from "lucide-react";
+import { BarChart3, Plus, Save, Settings, Trash2, Users, Workflow } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { AppShell } from "@/components/AppShell";
 import { supabase } from "@/lib/supabase";
-import { roles, statuses, type MemberWithEmail, type Project, type Role, type Task, type TaskStatus, type Version } from "@/lib/types";
+import {
+  roles,
+  type MemberWithEmail,
+  type Project,
+  type ProjectStatus,
+  type Role,
+  type Task,
+  type TaskStatus,
+  type Version
+} from "@/lib/types";
 import { canEditTasks, canManageProject, countByStatus, statusLabel } from "@/lib/utils";
 
-type Tab = "board" | "team";
+type Tab = "board" | "team" | "settings";
 
 export default function ProjectPage() {
   const params = useParams<{ id: string }>();
@@ -19,48 +28,54 @@ export default function ProjectPage() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [versions, setVersions] = useState<Version[]>([]);
   const [members, setMembers] = useState<MemberWithEmail[]>([]);
+  const [projectStatuses, setProjectStatuses] = useState<ProjectStatus[]>([]);
   const [role, setRole] = useState<Role>("viewer");
   const [selectedVersion, setSelectedVersion] = useState("all");
   const [tab, setTab] = useState<Tab>("board");
   const [taskModalOpen, setTaskModalOpen] = useState(false);
-  const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState<Role>("member");
-  const [versionTag, setVersionTag] = useState("");
-  const [versionNotes, setVersionNotes] = useState("");
+  const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
 
-  useEffect(() => {
-    load();
-    async function load() {
-      const { data: userData } = await supabase.auth.getUser();
-      if (!userData.user) {
-        router.replace("/login");
-        return;
-      }
-      const [{ data: projectRow }, { data: taskRows }, { data: versionRows }, { data: membership }] = await Promise.all([
+  const loadMembers = useCallback(async () => {
+    const { data } = await supabase.rpc("list_project_members", { target_project_id: projectId });
+    setMembers((data as MemberWithEmail[]) ?? []);
+  }, [projectId]);
+
+  const loadProject = useCallback(async () => {
+    setLoading(true);
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user) {
+      router.replace("/login");
+      return;
+    }
+
+    const [{ data: projectRow }, { data: taskRows }, { data: versionRows }, { data: statusRows }, { data: membership }] =
+      await Promise.all([
         supabase.from("projects").select("*").eq("id", projectId).single(),
         supabase.from("tasks").select("*").eq("project_id", projectId).order("created_at", { ascending: false }),
         supabase.from("versions").select("*").eq("project_id", projectId).order("created_at", { ascending: false }),
+        supabase.from("project_statuses").select("*").eq("project_id", projectId).order("position", { ascending: true }),
         supabase.from("project_members").select("*").eq("project_id", projectId).eq("user_id", userData.user.id).single()
       ]);
-      setProject(projectRow as Project);
-      setTasks((taskRows as Task[]) ?? []);
-      setVersions((versionRows as Version[]) ?? []);
-      if (membership) setRole(membership.role as Role);
-      await loadMembers();
-    }
-  }, [projectId, router]);
 
-  async function loadMembers() {
-    const { data } = await supabase.rpc("list_project_members", { target_project_id: projectId });
-    setMembers((data as MemberWithEmail[]) ?? []);
-  }
+    setProject(projectRow as Project);
+    setTasks((taskRows as Task[]) ?? []);
+    setVersions((versionRows as Version[]) ?? []);
+    setProjectStatuses((statusRows as ProjectStatus[]) ?? []);
+    if (membership) setRole(membership.role as Role);
+    await loadMembers();
+    setLoading(false);
+  }, [loadMembers, projectId, router]);
+
+  useEffect(() => {
+    loadProject();
+  }, [loadProject]);
 
   const filteredTasks = useMemo(
     () => (selectedVersion === "all" ? tasks : tasks.filter((task) => task.version_tag === selectedVersion)),
     [selectedVersion, tasks]
   );
-  const chartData = useMemo(() => countByStatus(filteredTasks), [filteredTasks]);
+  const chartData = useMemo(() => countByStatus(filteredTasks, projectStatuses), [filteredTasks, projectStatuses]);
   const editable = canEditTasks(role);
   const managerial = canManageProject(role);
 
@@ -91,43 +106,23 @@ export default function ProjectPage() {
     else await refreshTasks();
   }
 
-  async function invite(event: FormEvent) {
-    event.preventDefault();
-    setMessage("");
-    const { error } = await supabase.rpc("invite_project_member_by_email", {
-      target_project_id: projectId,
-      invite_email: inviteEmail,
-      invite_role: inviteRole
-    });
-    if (error) setMessage(error.message);
-    else {
-      setInviteEmail("");
-      await loadMembers();
-    }
-  }
-
-  async function changeRole(userId: string, nextRole: Role) {
-    const { error } = await supabase.from("project_members").update({ role: nextRole }).eq("project_id", projectId).eq("user_id", userId);
-    if (error) setMessage(error.message);
-    else await loadMembers();
-  }
-
-  async function addVersion(event: FormEvent) {
-    event.preventDefault();
-    const { error } = await supabase.from("versions").insert({ project_id: projectId, tag: versionTag, notes: versionNotes });
-    if (error) setMessage(error.message);
-    else {
-      setVersionTag("");
-      setVersionNotes("");
-      const { data } = await supabase.from("versions").select("*").eq("project_id", projectId).order("created_at", { ascending: false });
-      setVersions((data as Version[]) ?? []);
-    }
-  }
-
   async function deleteProject() {
     const { error } = await supabase.from("projects").delete().eq("id", projectId);
     if (error) setMessage(error.message);
     else router.replace("/dashboard");
+  }
+
+  if (loading) {
+    return (
+      <AppShell>
+        <div className="grid min-h-[60vh] place-items-center">
+          <div className="text-center">
+            <div className="mx-auto h-10 w-10 animate-spin rounded-full border-2 border-indigo-400 border-t-transparent" />
+            <p className="mt-4 text-sm text-muted">Loading project data</p>
+          </div>
+        </div>
+      </AppShell>
+    );
   }
 
   return (
@@ -146,20 +141,13 @@ export default function ProjectPage() {
               </option>
             ))}
           </select>
-          <button className="btn-ghost" onClick={() => setTab(tab === "board" ? "team" : "board")}>
-            {tab === "board" ? <Users className="h-4 w-4" /> : <Workflow className="h-4 w-4" />}
-            {tab === "board" ? "Team" : "Board"}
-          </button>
+          <TabButton active={tab === "board"} onClick={() => setTab("board")} icon={<Workflow className="h-4 w-4" />} label="Board" />
+          <TabButton active={tab === "team"} onClick={() => setTab("team")} icon={<Users className="h-4 w-4" />} label="Team" />
+          {managerial && <TabButton active={tab === "settings"} onClick={() => setTab("settings")} icon={<Settings className="h-4 w-4" />} label="Settings" />}
           {editable && (
             <button className="btn-primary" onClick={() => setTaskModalOpen(true)}>
               <Plus className="h-4 w-4" />
               Add Task
-            </button>
-          )}
-          {role === "owner" && (
-            <button className="btn-ghost text-rose-200" onClick={deleteProject}>
-              <Trash2 className="h-4 w-4" />
-              Delete
             </button>
           )}
         </div>
@@ -167,132 +155,374 @@ export default function ProjectPage() {
 
       {message && <div className="mb-4 rounded-md border border-rose-400/30 bg-rose-400/10 p-3 text-sm text-rose-100">{message}</div>}
 
-      {tab === "board" ? (
-        <>
-          <section className="mb-6 grid gap-6 xl:grid-cols-2">
-            <ChartCard title="Tasks Per Status" icon={<BarChart3 className="h-4 w-4" />}>
-              <ResponsiveContainer width="100%" height={260}>
-                <BarChart data={chartData}>
-                  <XAxis dataKey="name" tick={{ fill: "#cbd5e1", fontSize: 12 }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fill: "#94a3b8", fontSize: 12 }} axisLine={false} tickLine={false} allowDecimals={false} />
-                  <Tooltip contentStyle={{ background: "#111827", border: "1px solid rgba(255,255,255,.12)", borderRadius: 8 }} />
-                  <Bar dataKey="value" radius={[6, 6, 0, 0]}>
-                    {chartData.map((entry) => (
-                      <Cell key={entry.status} fill={entry.fill} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </ChartCard>
-            <ChartCard title="Breakdown" icon={<Workflow className="h-4 w-4" />}>
-              <ResponsiveContainer width="100%" height={260}>
-                <PieChart>
-                  <Pie data={chartData} dataKey="value" nameKey="name" innerRadius={62} outerRadius={100} paddingAngle={3}>
-                    {chartData.map((entry) => (
-                      <Cell key={entry.status} fill={entry.fill} />
-                    ))}
-                  </Pie>
-                  <Tooltip contentStyle={{ background: "#111827", border: "1px solid rgba(255,255,255,.12)", borderRadius: 8 }} />
-                </PieChart>
-              </ResponsiveContainer>
-            </ChartCard>
-          </section>
-
-          <section className="grid gap-4 xl:grid-cols-4">
-            {statuses.map((status) => (
-              <div key={status.id} className="card min-h-96 p-4">
-                <div className="mb-4 flex items-center justify-between">
-                  <h2 className="font-semibold">{status.label}</h2>
-                  <span className="rounded-md px-2 py-1 text-xs" style={{ background: `${status.color}24`, color: status.color }}>
-                    {filteredTasks.filter((task) => task.status === status.id).length}
-                  </span>
-                </div>
-                <div className="space-y-3">
-                  {filteredTasks
-                    .filter((task) => task.status === status.id)
-                    .map((task) => (
-                      <article key={task.id} className="rounded-lg border border-white/10 bg-slate-950/60 p-3">
-                        <div className="flex items-start justify-between gap-3">
-                          <h3 className="text-sm font-semibold">{task.title}</h3>
-                          {editable && (
-                            <button className="text-slate-500 hover:text-rose-300" onClick={() => deleteTask(task.id)} title="Delete task">
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          )}
-                        </div>
-                        <p className="mt-2 line-clamp-3 text-xs text-muted">{task.description || "No description"}</p>
-                        <div className="mt-4 flex flex-wrap gap-2 text-xs text-slate-400">
-                          {task.version_tag && <span className="rounded bg-white/8 px-2 py-1">{task.version_tag}</span>}
-                          {task.due_date && <span className="rounded bg-white/8 px-2 py-1">{task.due_date}</span>}
-                        </div>
-                        {editable && (
-                          <select className="input mt-3" value={task.status} onChange={(event) => updateStatus(task, event.target.value as TaskStatus)}>
-                            {statuses.map((item) => (
-                              <option key={item.id} value={item.id}>
-                                {statusLabel(item.id)}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                      </article>
-                    ))}
-                </div>
-              </div>
-            ))}
-          </section>
-        </>
-      ) : (
-        <section className="grid gap-6 xl:grid-cols-[1fr_380px]">
-          <div className="card p-5">
-            <h2 className="text-lg font-semibold">Team</h2>
-            <div className="mt-4 overflow-hidden rounded-lg border border-white/10">
-              {members.map((member) => (
-                <div key={member.user_id} className="grid gap-3 border-b border-white/10 bg-slate-950/40 p-4 last:border-0 md:grid-cols-[1fr_180px] md:items-center">
-                  <div>
-                    <div className="text-sm font-medium">{member.email || member.user_id}</div>
-                    <div className="mt-1 text-xs text-muted">{member.user_id}</div>
-                  </div>
-                  <select className="input" value={member.role} disabled={!managerial || member.role === "owner"} onChange={(event) => changeRole(member.user_id, event.target.value as Role)}>
-                    {roles.map((item) => (
-                      <option key={item} value={item}>
-                        {item}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-6">
-            {managerial && (
-              <form onSubmit={invite} className="card space-y-4 p-5">
-                <h2 className="text-lg font-semibold">Invite Member</h2>
-                <input className="input" type="email" placeholder="name@company.com" value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} required />
-                <select className="input" value={inviteRole} onChange={(event) => setInviteRole(event.target.value as Role)}>
-                  {roles.filter((item) => item !== "owner").map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
-                <button className="btn-primary w-full">Invite</button>
-              </form>
-            )}
-            {managerial && (
-              <form onSubmit={addVersion} className="card space-y-4 p-5">
-                <h2 className="text-lg font-semibold">Add Version</h2>
-                <input className="input" placeholder="v1.1" value={versionTag} onChange={(event) => setVersionTag(event.target.value)} required />
-                <textarea className="input min-h-24" placeholder="Notes" value={versionNotes} onChange={(event) => setVersionNotes(event.target.value)} />
-                <button className="btn-primary w-full">Add Version</button>
-              </form>
-            )}
-          </div>
-        </section>
+      {tab === "board" && (
+        <BoardView
+          chartData={chartData}
+          editable={editable}
+          filteredTasks={filteredTasks}
+          statuses={projectStatuses}
+          onDeleteTask={deleteTask}
+          onUpdateStatus={updateStatus}
+        />
       )}
 
-      {taskModalOpen && <TaskModal members={members} versions={versions} onClose={() => setTaskModalOpen(false)} onSubmit={addTask} />}
+      {tab === "team" && <TeamView managerial={managerial} members={members} projectId={projectId} onMessage={setMessage} onReloadMembers={loadMembers} />}
+
+      {tab === "settings" && project && (
+        <SettingsView
+          project={project}
+          versions={versions}
+          statuses={projectStatuses}
+          canDelete={role === "owner"}
+          onDeleteProject={deleteProject}
+          onMessage={setMessage}
+          onReload={loadProject}
+        />
+      )}
+
+      {taskModalOpen && (
+        <TaskModal
+          members={members}
+          versions={versions}
+          statuses={projectStatuses}
+          onClose={() => setTaskModalOpen(false)}
+          onSubmit={addTask}
+        />
+      )}
     </AppShell>
+  );
+}
+
+function TabButton({ active, icon, label, onClick }: { active: boolean; icon: React.ReactNode; label: string; onClick: () => void }) {
+  return (
+    <button className={active ? "btn-primary" : "btn-ghost"} onClick={onClick}>
+      {icon}
+      {label}
+    </button>
+  );
+}
+
+function BoardView({
+  chartData,
+  editable,
+  filteredTasks,
+  statuses,
+  onDeleteTask,
+  onUpdateStatus
+}: {
+  chartData: ReturnType<typeof countByStatus>;
+  editable: boolean;
+  filteredTasks: Task[];
+  statuses: ProjectStatus[];
+  onDeleteTask: (taskId: string) => Promise<void>;
+  onUpdateStatus: (task: Task, status: TaskStatus) => Promise<void>;
+}) {
+  return (
+    <>
+      <section className="mb-6 grid gap-6 xl:grid-cols-2">
+        <ChartCard title="Tasks Per Status" icon={<BarChart3 className="h-4 w-4" />}>
+          <ResponsiveContainer width="100%" height={260}>
+            <BarChart data={chartData}>
+              <XAxis dataKey="name" tick={{ fill: "#cbd5e1", fontSize: 12 }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fill: "#94a3b8", fontSize: 12 }} axisLine={false} tickLine={false} allowDecimals={false} />
+              <Tooltip contentStyle={{ background: "#111827", border: "1px solid rgba(255,255,255,.12)", borderRadius: 8 }} />
+              <Bar dataKey="value" radius={[6, 6, 0, 0]}>
+                {chartData.map((entry) => (
+                  <Cell key={entry.status} fill={entry.fill} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </ChartCard>
+        <ChartCard title="Breakdown" icon={<Workflow className="h-4 w-4" />}>
+          <ResponsiveContainer width="100%" height={260}>
+            <PieChart>
+              <Pie data={chartData} dataKey="value" nameKey="name" innerRadius={62} outerRadius={100} paddingAngle={3}>
+                {chartData.map((entry) => (
+                  <Cell key={entry.status} fill={entry.fill} />
+                ))}
+              </Pie>
+              <Tooltip contentStyle={{ background: "#111827", border: "1px solid rgba(255,255,255,.12)", borderRadius: 8 }} />
+            </PieChart>
+          </ResponsiveContainer>
+        </ChartCard>
+      </section>
+
+      <section className="grid gap-4 xl:grid-cols-4 2xl:grid-cols-5">
+        {statuses.map((status) => (
+          <div key={status.id} className="card min-h-96 p-4">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="font-semibold">{status.label}</h2>
+              <span className="rounded-md px-2 py-1 text-xs" style={{ background: `${status.color}24`, color: status.color }}>
+                {filteredTasks.filter((task) => task.status === status.key).length}
+              </span>
+            </div>
+            <div className="space-y-3">
+              {filteredTasks
+                .filter((task) => task.status === status.key)
+                .map((task) => (
+                  <article key={task.id} className="rounded-lg border border-white/10 bg-slate-950/60 p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <h3 className="text-sm font-semibold">{task.title}</h3>
+                      {editable && (
+                        <button className="text-slate-500 hover:text-rose-300" onClick={() => onDeleteTask(task.id)} title="Delete task">
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                    <p className="mt-2 line-clamp-3 text-xs text-muted">{task.description || "No description"}</p>
+                    <div className="mt-4 flex flex-wrap gap-2 text-xs text-slate-400">
+                      {task.version_tag && <span className="rounded bg-white/8 px-2 py-1">{task.version_tag}</span>}
+                      {task.due_date && <span className="rounded bg-white/8 px-2 py-1">{task.due_date}</span>}
+                    </div>
+                    {editable && (
+                      <select className="input mt-3" value={task.status} onChange={(event) => onUpdateStatus(task, event.target.value)}>
+                        {statuses.map((item) => (
+                          <option key={item.id} value={item.key}>
+                            {statusLabel(item.key, statuses)}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </article>
+                ))}
+            </div>
+          </div>
+        ))}
+      </section>
+    </>
+  );
+}
+
+function TeamView({
+  managerial,
+  members,
+  projectId,
+  onMessage,
+  onReloadMembers
+}: {
+  managerial: boolean;
+  members: MemberWithEmail[];
+  projectId: string;
+  onMessage: (message: string) => void;
+  onReloadMembers: () => Promise<void>;
+}) {
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<Role>("member");
+
+  async function invite(event: FormEvent) {
+    event.preventDefault();
+    onMessage("");
+    const { error } = await supabase.rpc("invite_project_member_by_email", {
+      target_project_id: projectId,
+      invite_email: inviteEmail,
+      invite_role: inviteRole
+    });
+    if (error) onMessage(error.message);
+    else {
+      setInviteEmail("");
+      await onReloadMembers();
+    }
+  }
+
+  async function changeRole(userId: string, nextRole: Role) {
+    const { error } = await supabase.from("project_members").update({ role: nextRole }).eq("project_id", projectId).eq("user_id", userId);
+    if (error) onMessage(error.message);
+    else await onReloadMembers();
+  }
+
+  return (
+    <section className="grid gap-6 xl:grid-cols-[1fr_380px]">
+      <div className="card p-5">
+        <h2 className="text-lg font-semibold">Team</h2>
+        <div className="mt-4 overflow-hidden rounded-lg border border-white/10">
+          {members.map((member) => (
+            <div key={member.user_id} className="grid gap-3 border-b border-white/10 bg-slate-950/40 p-4 last:border-0 md:grid-cols-[1fr_180px] md:items-center">
+              <div>
+                <div className="text-sm font-medium">{member.email || member.user_id}</div>
+                <div className="mt-1 text-xs text-muted">{member.user_id}</div>
+              </div>
+              <select className="input" value={member.role} disabled={!managerial || member.role === "owner"} onChange={(event) => changeRole(member.user_id, event.target.value as Role)}>
+                {roles.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {managerial && (
+        <form onSubmit={invite} className="card h-fit space-y-4 p-5">
+          <h2 className="text-lg font-semibold">Invite Member</h2>
+          <input className="input" type="email" placeholder="name@company.com" value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} required />
+          <select className="input" value={inviteRole} onChange={(event) => setInviteRole(event.target.value as Role)}>
+            {roles
+              .filter((item) => item !== "owner")
+              .map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+          </select>
+          <button className="btn-primary w-full">Invite</button>
+        </form>
+      )}
+    </section>
+  );
+}
+
+function SettingsView({
+  project,
+  versions,
+  statuses,
+  canDelete,
+  onDeleteProject,
+  onMessage,
+  onReload
+}: {
+  project: Project;
+  versions: Version[];
+  statuses: ProjectStatus[];
+  canDelete: boolean;
+  onDeleteProject: () => Promise<void>;
+  onMessage: (message: string) => void;
+  onReload: () => Promise<void>;
+}) {
+  const [name, setName] = useState(project.name);
+  const [description, setDescription] = useState(project.description ?? "");
+  const [versionTag, setVersionTag] = useState("");
+  const [versionNotes, setVersionNotes] = useState("");
+  const [statusLabelValue, setStatusLabelValue] = useState("");
+  const [statusKey, setStatusKey] = useState("");
+  const [statusColor, setStatusColor] = useState("#a78bfa");
+
+  async function saveProject(event: FormEvent) {
+    event.preventDefault();
+    const { error } = await supabase.from("projects").update({ name, description }).eq("id", project.id);
+    if (error) onMessage(error.message);
+    else await onReload();
+  }
+
+  async function addVersion(event: FormEvent) {
+    event.preventDefault();
+    const { error } = await supabase.from("versions").insert({ project_id: project.id, tag: versionTag, notes: versionNotes });
+    if (error) onMessage(error.message);
+    else {
+      setVersionTag("");
+      setVersionNotes("");
+      await onReload();
+    }
+  }
+
+  async function deleteVersion(versionId: string) {
+    const { error } = await supabase.from("versions").delete().eq("id", versionId);
+    if (error) onMessage(error.message);
+    else await onReload();
+  }
+
+  async function renameVersion(version: Version, tag: string) {
+    const { error } = await supabase.from("versions").update({ tag }).eq("id", version.id);
+    if (error) onMessage(error.message);
+    else await onReload();
+  }
+
+  async function addStatus(event: FormEvent) {
+    event.preventDefault();
+    const key = (statusKey || statusLabelValue).trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+    const nextPosition = Math.max(0, ...statuses.map((status) => status.position)) + 10;
+    const { error } = await supabase.from("project_statuses").insert({
+      project_id: project.id,
+      key,
+      label: statusLabelValue,
+      color: statusColor,
+      position: nextPosition
+    });
+    if (error) onMessage(error.message);
+    else {
+      setStatusLabelValue("");
+      setStatusKey("");
+      await onReload();
+    }
+  }
+
+  async function updateStatus(status: ProjectStatus, updates: Partial<ProjectStatus>) {
+    const { error } = await supabase.from("project_statuses").update(updates).eq("id", status.id);
+    if (error) onMessage(error.message);
+    else await onReload();
+  }
+
+  async function deleteStatus(status: ProjectStatus) {
+    const hasTasks = await supabase.from("tasks").select("id", { count: "exact", head: true }).eq("project_id", project.id).eq("status", status.key);
+    if ((hasTasks.count ?? 0) > 0) {
+      onMessage("Move or delete tasks in this status before deleting it.");
+      return;
+    }
+    const { error } = await supabase.from("project_statuses").delete().eq("id", status.id);
+    if (error) onMessage(error.message);
+    else await onReload();
+  }
+
+  return (
+    <section className="grid gap-6 xl:grid-cols-2">
+      <form onSubmit={saveProject} className="card space-y-4 p-5">
+        <h2 className="text-lg font-semibold">Project Details</h2>
+        <input className="input" value={name} onChange={(event) => setName(event.target.value)} required />
+        <textarea className="input min-h-28" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Description" />
+        <button className="btn-primary">
+          <Save className="h-4 w-4" />
+          Save Project
+        </button>
+        {canDelete && (
+          <button type="button" className="btn-ghost text-rose-200" onClick={onDeleteProject}>
+            <Trash2 className="h-4 w-4" />
+            Delete Project
+          </button>
+        )}
+      </form>
+
+      <div className="card space-y-4 p-5">
+        <h2 className="text-lg font-semibold">Versions</h2>
+        <form onSubmit={addVersion} className="grid gap-3 md:grid-cols-[1fr_1fr_auto]">
+          <input className="input" placeholder="v1.1" value={versionTag} onChange={(event) => setVersionTag(event.target.value)} required />
+          <input className="input" placeholder="Notes" value={versionNotes} onChange={(event) => setVersionNotes(event.target.value)} />
+          <button className="btn-primary">Add</button>
+        </form>
+        <div className="space-y-2">
+          {versions.map((version) => (
+            <div key={version.id} className="grid gap-3 rounded-lg border border-white/10 bg-slate-950/40 p-3 md:grid-cols-[1fr_auto]">
+              <input className="input" defaultValue={version.tag} onBlur={(event) => event.target.value !== version.tag && renameVersion(version, event.target.value)} />
+              <button className="btn-ghost text-rose-200" onClick={() => deleteVersion(version.id)}>
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="card space-y-4 p-5 xl:col-span-2">
+        <h2 className="text-lg font-semibold">Statuses</h2>
+        <form onSubmit={addStatus} className="grid gap-3 md:grid-cols-[1fr_1fr_120px_auto]">
+          <input className="input" placeholder="Deferred" value={statusLabelValue} onChange={(event) => setStatusLabelValue(event.target.value)} required />
+          <input className="input" placeholder="deferred" value={statusKey} onChange={(event) => setStatusKey(event.target.value)} />
+          <input className="input h-10" type="color" value={statusColor} onChange={(event) => setStatusColor(event.target.value)} />
+          <button className="btn-primary">Add Status</button>
+        </form>
+        <div className="grid gap-3 md:grid-cols-2">
+          {statuses.map((status) => (
+            <div key={status.id} className="grid gap-3 rounded-lg border border-white/10 bg-slate-950/40 p-3 md:grid-cols-[1fr_120px_48px]">
+              <input className="input" defaultValue={status.label} onBlur={(event) => event.target.value !== status.label && updateStatus(status, { label: event.target.value })} />
+              <input className="input h-10" type="color" defaultValue={status.color} onBlur={(event) => event.target.value !== status.color && updateStatus(status, { color: event.target.value })} />
+              <button className="btn-ghost px-3 text-rose-200" onClick={() => deleteStatus(status)} title="Delete status">
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -311,17 +541,19 @@ function ChartCard({ title, icon, children }: { title: string; icon: React.React
 function TaskModal({
   members,
   versions,
+  statuses,
   onClose,
   onSubmit
 }: {
   members: MemberWithEmail[];
   versions: Version[];
+  statuses: ProjectStatus[];
   onClose: () => void;
   onSubmit: (values: Partial<Task>) => Promise<void>;
 }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [status, setStatus] = useState<TaskStatus>("pending");
+  const [status, setStatus] = useState<TaskStatus>(statuses[0]?.key ?? "pending");
   const [assigneeId, setAssigneeId] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [versionTag, setVersionTag] = useState(versions[0]?.tag ?? "");
@@ -350,9 +582,9 @@ function TaskModal({
         <input className="input" placeholder="Title" value={title} onChange={(event) => setTitle(event.target.value)} required />
         <textarea className="input min-h-28" placeholder="Description" value={description} onChange={(event) => setDescription(event.target.value)} />
         <div className="grid gap-4 sm:grid-cols-2">
-          <select className="input" value={status} onChange={(event) => setStatus(event.target.value as TaskStatus)}>
+          <select className="input" value={status} onChange={(event) => setStatus(event.target.value)}>
             {statuses.map((item) => (
-              <option key={item.id} value={item.id}>
+              <option key={item.id} value={item.key}>
                 {item.label}
               </option>
             ))}

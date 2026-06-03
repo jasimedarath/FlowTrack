@@ -1,5 +1,5 @@
 export type Role = "owner" | "admin" | "member" | "viewer";
-export type TaskStatus = "pending" | "in_progress" | "done" | "delayed";
+export type TaskStatus = string;
 
 export type Project = {
   id: string;
@@ -36,15 +36,25 @@ export type Version = {
   created_at: string;
 };
 
+export type ProjectStatus = {
+  id: string;
+  project_id: string;
+  key: string;
+  label: string;
+  color: string;
+  position: number;
+  created_at: string;
+};
+
 export type MemberWithEmail = ProjectMember & {
   email: string | null;
 };
 
 export const roles: Role[] = ["owner", "admin", "member", "viewer"];
 
-export const statuses: { id: TaskStatus; label: string; color: string }[] = [
-  { id: "pending", label: "Pending", color: "#a78bfa" },
-  { id: "in_progress", label: "In Progress", color: "#60a5fa" },
-  { id: "done", label: "Done", color: "#34d399" },
-  { id: "delayed", label: "Delayed", color: "#fb7185" }
+export const defaultStatuses: { key: TaskStatus; label: string; color: string; position: number }[] = [
+  { key: "pending", label: "Pending", color: "#a78bfa", position: 10 },
+  { key: "in_progress", label: "In Progress", color: "#60a5fa", position: 20 },
+  { key: "done", label: "Done", color: "#34d399", position: 30 },
+  { key: "delayed", label: "Delayed", color: "#fb7185", position: 40 }
 ];

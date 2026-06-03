@@ -17,6 +17,7 @@ FlowTrack is a dark-mode project tracking app inspired by JIRA and Trello. It tr
 - `project_members`: `project_id`, `user_id`, `role`
 - `tasks`: `id`, `project_id`, `title`, `description`, `status`, `assignee_id`, `due_date`, `version_tag`, `created_at`
 - `versions`: `id`, `project_id`, `tag`, `notes`, `created_at`
+- `project_statuses`: `id`, `project_id`, `key`, `label`, `color`, `position`, `created_at`
 
 Supabase Auth owns users in `auth.users`. The schema includes RPC helpers:
 
@@ -28,7 +29,7 @@ Supabase Auth owns users in `auth.users`. The schema includes RPC helpers:
 - `/login`: email/password sign in and sign up
 - `/dashboard`: user projects, project summaries, global task breakdown
 - `/projects/new`: project creation form
-- `/projects/[id]`: project board, charts, version filter, task CRUD, team and version management
+- `/projects/[id]`: project board, charts, version filter, task CRUD, team management, project settings, versions, custom statuses
 
 ## Roles
 
@@ -46,6 +47,7 @@ Supabase Auth owns users in `auth.users`. The schema includes RPC helpers:
 - Route-level UI lives under `app/`.
 - RLS and RPC definitions live in `supabase/schema.sql`.
 - Demo data lives in `supabase/seed.sql`.
+- Project statuses are customizable per project in `project_statuses`; tasks store the selected status key in `tasks.status`.
 
 For future additions, read this file first, then inspect only the route/component/helper directly related to the change.
 
