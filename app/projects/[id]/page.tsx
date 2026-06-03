@@ -11,12 +11,13 @@ import {
   type MemberWithEmail,
   type Project,
   type ProjectStatus,
+  type ProjectTaskType,
   type Role,
   type Task,
   type TaskStatus,
   type Version
 } from "@/lib/types";
-import { canEditTasks, canManageProject, countByStatus, statusLabel } from "@/lib/utils";
+import { canEditTasks, canManageProject, countByStatus, statusLabel, taskTypeColor, taskTypeLabel } from "@/lib/utils";
 
 type Tab = "board" | "team" | "settings";
 
@@ -29,6 +30,7 @@ export default function ProjectPage() {
   const [versions, setVersions] = useState<Version[]>([]);
   const [members, setMembers] = useState<MemberWithEmail[]>([]);
   const [projectStatuses, setProjectStatuses] = useState<ProjectStatus[]>([]);
+  const [taskTypes, setTaskTypes] = useState<ProjectTaskType[]>([]);
   const [role, setRole] = useState<Role>("viewer");
   const [selectedVersion, setSelectedVersion] = useState("all");
   const [tab, setTab] = useState<Tab>("board");
@@ -49,12 +51,13 @@ export default function ProjectPage() {
       return;
     }
 
-    const [{ data: projectRow }, { data: taskRows }, { data: versionRows }, { data: statusRows }, { data: membership }] =
+    const [{ data: projectRow }, { data: taskRows }, { data: versionRows }, { data: statusRows }, { data: typeRows }, { data: membership }] =
       await Promise.all([
         supabase.from("projects").select("*").eq("id", projectId).single(),
         supabase.from("tasks").select("*").eq("project_id", projectId).order("created_at", { ascending: false }),
         supabase.from("versions").select("*").eq("project_id", projectId).order("created_at", { ascending: false }),
         supabase.from("project_statuses").select("*").eq("project_id", projectId).order("position", { ascending: true }),
+        supabase.from("project_task_types").select("*").eq("project_id", projectId).order("position", { ascending: true }),
         supabase.from("project_members").select("*").eq("project_id", projectId).eq("user_id", userData.user.id).single()
       ]);
 
@@ -62,6 +65,7 @@ export default function ProjectPage() {
     setTasks((taskRows as Task[]) ?? []);
     setVersions((versionRows as Version[]) ?? []);
     setProjectStatuses((statusRows as ProjectStatus[]) ?? []);
+    setTaskTypes((typeRows as ProjectTaskType[]) ?? []);
     if (membership) setRole(membership.role as Role);
     await loadMembers();
     setLoading(false);
@@ -161,6 +165,7 @@ export default function ProjectPage() {
           editable={editable}
           filteredTasks={filteredTasks}
           statuses={projectStatuses}
+          taskTypes={taskTypes}
           onDeleteTask={deleteTask}
           onUpdateStatus={updateStatus}
         />
@@ -173,6 +178,7 @@ export default function ProjectPage() {
           project={project}
           versions={versions}
           statuses={projectStatuses}
+          taskTypes={taskTypes}
           canDelete={role === "owner"}
           onDeleteProject={deleteProject}
           onMessage={setMessage}
@@ -185,6 +191,7 @@ export default function ProjectPage() {
           members={members}
           versions={versions}
           statuses={projectStatuses}
+          taskTypes={taskTypes}
           onClose={() => setTaskModalOpen(false)}
           onSubmit={addTask}
         />
@@ -207,6 +214,7 @@ function BoardView({
   editable,
   filteredTasks,
   statuses,
+  taskTypes,
   onDeleteTask,
   onUpdateStatus
 }: {
@@ -214,6 +222,7 @@ function BoardView({
   editable: boolean;
   filteredTasks: Task[];
   statuses: ProjectStatus[];
+  taskTypes: ProjectTaskType[];
   onDeleteTask: (taskId: string) => Promise<void>;
   onUpdateStatus: (task: Task, status: TaskStatus) => Promise<void>;
 }) {
@@ -263,7 +272,18 @@ function BoardView({
                 .map((task) => (
                   <article key={task.id} className="rounded-lg border border-white/10 bg-slate-950/60 p-3">
                     <div className="flex items-start justify-between gap-3">
-                      <h3 className="text-sm font-semibold">{task.title}</h3>
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {task.task_key && <span className="rounded bg-white/10 px-2 py-1 text-[11px] font-semibold text-indigo-200">{task.task_key}</span>}
+                          <span
+                            className="rounded px-2 py-1 text-[11px] font-semibold"
+                            style={{ background: `${taskTypeColor(task.task_type_key, taskTypes)}24`, color: taskTypeColor(task.task_type_key, taskTypes) }}
+                          >
+                            {taskTypeLabel(task.task_type_key, taskTypes)}
+                          </span>
+                        </div>
+                        <h3 className="mt-2 text-sm font-semibold">{task.title}</h3>
+                      </div>
                       {editable && (
                         <button className="text-slate-500 hover:text-rose-300" onClick={() => onDeleteTask(task.id)} title="Delete task">
                           <Trash2 className="h-4 w-4" />
@@ -378,6 +398,7 @@ function SettingsView({
   project,
   versions,
   statuses,
+  taskTypes,
   canDelete,
   onDeleteProject,
   onMessage,
@@ -386,22 +407,28 @@ function SettingsView({
   project: Project;
   versions: Version[];
   statuses: ProjectStatus[];
+  taskTypes: ProjectTaskType[];
   canDelete: boolean;
   onDeleteProject: () => Promise<void>;
   onMessage: (message: string) => void;
   onReload: () => Promise<void>;
 }) {
   const [name, setName] = useState(project.name);
+  const [projectKey, setProjectKey] = useState(project.project_key);
   const [description, setDescription] = useState(project.description ?? "");
   const [versionTag, setVersionTag] = useState("");
   const [versionNotes, setVersionNotes] = useState("");
   const [statusLabelValue, setStatusLabelValue] = useState("");
   const [statusKey, setStatusKey] = useState("");
   const [statusColor, setStatusColor] = useState("#a78bfa");
+  const [typeLabelValue, setTypeLabelValue] = useState("");
+  const [typeKey, setTypeKey] = useState("");
+  const [typeColor, setTypeColor] = useState("#60a5fa");
 
   async function saveProject(event: FormEvent) {
     event.preventDefault();
-    const { error } = await supabase.from("projects").update({ name, description }).eq("id", project.id);
+    const cleanProjectKey = projectKey.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "").slice(0, 6);
+    const { error } = await supabase.from("projects").update({ name, description, project_key: cleanProjectKey }).eq("id", project.id);
     if (error) onMessage(error.message);
     else await onReload();
   }
@@ -465,11 +492,48 @@ function SettingsView({
     else await onReload();
   }
 
+  async function addTaskType(event: FormEvent) {
+    event.preventDefault();
+    const key = (typeKey || typeLabelValue).trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+    const nextPosition = Math.max(0, ...taskTypes.map((type) => type.position)) + 10;
+    const { error } = await supabase.from("project_task_types").insert({
+      project_id: project.id,
+      key,
+      label: typeLabelValue,
+      color: typeColor,
+      position: nextPosition
+    });
+    if (error) onMessage(error.message);
+    else {
+      setTypeLabelValue("");
+      setTypeKey("");
+      await onReload();
+    }
+  }
+
+  async function updateTaskType(taskType: ProjectTaskType, updates: Partial<ProjectTaskType>) {
+    const { error } = await supabase.from("project_task_types").update(updates).eq("id", taskType.id);
+    if (error) onMessage(error.message);
+    else await onReload();
+  }
+
+  async function deleteTaskType(taskType: ProjectTaskType) {
+    const hasTasks = await supabase.from("tasks").select("id", { count: "exact", head: true }).eq("project_id", project.id).eq("task_type_key", taskType.key);
+    if ((hasTasks.count ?? 0) > 0) {
+      onMessage("Move or delete tasks with this type before deleting it.");
+      return;
+    }
+    const { error } = await supabase.from("project_task_types").delete().eq("id", taskType.id);
+    if (error) onMessage(error.message);
+    else await onReload();
+  }
+
   return (
     <section className="grid gap-6 xl:grid-cols-2">
       <form onSubmit={saveProject} className="card space-y-4 p-5">
         <h2 className="text-lg font-semibold">Project Details</h2>
         <input className="input" value={name} onChange={(event) => setName(event.target.value)} required />
+        <input className="input" value={projectKey} onChange={(event) => setProjectKey(event.target.value)} placeholder="Project key" required />
         <textarea className="input min-h-28" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Description" />
         <button className="btn-primary">
           <Save className="h-4 w-4" />
@@ -522,6 +586,27 @@ function SettingsView({
           ))}
         </div>
       </div>
+
+      <div className="card space-y-4 p-5 xl:col-span-2">
+        <h2 className="text-lg font-semibold">Task Types</h2>
+        <form onSubmit={addTaskType} className="grid gap-3 md:grid-cols-[1fr_1fr_120px_auto]">
+          <input className="input" placeholder="Documentation Task" value={typeLabelValue} onChange={(event) => setTypeLabelValue(event.target.value)} required />
+          <input className="input" placeholder="documentation_task" value={typeKey} onChange={(event) => setTypeKey(event.target.value)} />
+          <input className="input h-10" type="color" value={typeColor} onChange={(event) => setTypeColor(event.target.value)} />
+          <button className="btn-primary">Add Type</button>
+        </form>
+        <div className="grid gap-3 md:grid-cols-2">
+          {taskTypes.map((taskType) => (
+            <div key={taskType.id} className="grid gap-3 rounded-lg border border-white/10 bg-slate-950/40 p-3 md:grid-cols-[1fr_120px_48px]">
+              <input className="input" defaultValue={taskType.label} onBlur={(event) => event.target.value !== taskType.label && updateTaskType(taskType, { label: event.target.value })} />
+              <input className="input h-10" type="color" defaultValue={taskType.color} onBlur={(event) => event.target.value !== taskType.color && updateTaskType(taskType, { color: event.target.value })} />
+              <button className="btn-ghost px-3 text-rose-200" onClick={() => deleteTaskType(taskType)} title="Delete task type">
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
     </section>
   );
 }
@@ -542,18 +627,21 @@ function TaskModal({
   members,
   versions,
   statuses,
+  taskTypes,
   onClose,
   onSubmit
 }: {
   members: MemberWithEmail[];
   versions: Version[];
   statuses: ProjectStatus[];
+  taskTypes: ProjectTaskType[];
   onClose: () => void;
   onSubmit: (values: Partial<Task>) => Promise<void>;
 }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [status, setStatus] = useState<TaskStatus>(statuses[0]?.key ?? "pending");
+  const [taskTypeKey, setTaskTypeKey] = useState(taskTypes[0]?.key ?? "story");
   const [assigneeId, setAssigneeId] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [versionTag, setVersionTag] = useState(versions[0]?.tag ?? "");
@@ -564,6 +652,7 @@ function TaskModal({
       title,
       description,
       status,
+      task_type_key: taskTypeKey,
       assignee_id: assigneeId || null,
       due_date: dueDate || null,
       version_tag: versionTag || null
@@ -594,6 +683,13 @@ function TaskModal({
             {members.map((member) => (
               <option key={member.user_id} value={member.user_id}>
                 {member.email || member.user_id}
+              </option>
+            ))}
+          </select>
+          <select className="input" value={taskTypeKey} onChange={(event) => setTaskTypeKey(event.target.value)}>
+            {taskTypes.map((item) => (
+              <option key={item.id} value={item.key}>
+                {item.label}
               </option>
             ))}
           </select>

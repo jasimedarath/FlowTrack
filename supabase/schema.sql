@@ -20,8 +20,45 @@ create table if not exists public.projects (
   description text,
   owner_id uuid not null references auth.users(id) on delete cascade,
   version text default 'v1.0',
+  project_key text,
+  next_task_number integer not null default 1,
   created_at timestamptz not null default now()
 );
+
+create or replace function public.make_project_key(project_name text)
+returns text
+language plpgsql
+immutable
+as $$
+declare
+  words text[];
+  word text;
+  generated text := '';
+begin
+  words := regexp_split_to_array(upper(regexp_replace(coalesce(project_name, 'FT'), '[^A-Za-z0-9 ]', ' ', 'g')), '\s+');
+  foreach word in array words loop
+    if length(word) > 0 then
+      generated := generated || left(word, 1);
+    end if;
+    exit when length(generated) >= 4;
+  end loop;
+
+  if length(generated) < 2 then
+    generated := upper(left(regexp_replace(coalesce(project_name, 'FT'), '[^A-Za-z0-9]', '', 'g') || 'FT', 4));
+  end if;
+
+  return left(nullif(generated, ''), 4);
+end;
+$$;
+
+alter table public.projects add column if not exists project_key text;
+alter table public.projects add column if not exists next_task_number integer not null default 1;
+
+update public.projects
+set project_key = public.make_project_key(name)
+where project_key is null or length(trim(project_key)) = 0;
+
+alter table public.projects alter column project_key set not null;
 
 create table if not exists public.project_members (
   project_id uuid not null references public.projects(id) on delete cascade,
@@ -33,6 +70,9 @@ create table if not exists public.project_members (
 create table if not exists public.tasks (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects(id) on delete cascade,
+  task_key text,
+  task_number integer,
+  task_type_key text not null default 'story',
   title text not null,
   description text,
   status public.task_status not null default 'pending',
@@ -41,6 +81,10 @@ create table if not exists public.tasks (
   version_tag text,
   created_at timestamptz not null default now()
 );
+
+alter table public.tasks add column if not exists task_key text;
+alter table public.tasks add column if not exists task_number integer;
+alter table public.tasks add column if not exists task_type_key text not null default 'story';
 
 alter table public.tasks
 alter column status type text using status::text;
@@ -68,11 +112,37 @@ create table if not exists public.project_statuses (
   unique (project_id, key)
 );
 
+create table if not exists public.project_task_types (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id) on delete cascade,
+  key text not null,
+  label text not null,
+  color text not null default '#60a5fa',
+  position integer not null default 100,
+  created_at timestamptz not null default now(),
+  unique (project_id, key)
+);
+
+do $$
+begin
+  alter table public.tasks add constraint tasks_project_task_number_unique unique (project_id, task_number);
+exception
+  when duplicate_object then null;
+end $$;
+
+do $$
+begin
+  alter table public.tasks add constraint tasks_project_task_key_unique unique (project_id, task_key);
+exception
+  when duplicate_object then null;
+end $$;
+
 create index if not exists project_members_user_id_idx on public.project_members (user_id);
 create index if not exists tasks_project_id_idx on public.tasks (project_id);
 create index if not exists tasks_assignee_id_idx on public.tasks (assignee_id);
 create index if not exists versions_project_id_idx on public.versions (project_id);
 create index if not exists project_statuses_project_id_idx on public.project_statuses (project_id);
+create index if not exists project_task_types_project_id_idx on public.project_task_types (project_id);
 
 insert into public.project_statuses (project_id, key, label, color, position)
 select p.id, defaults.key, defaults.label, defaults.color, defaults.position
@@ -85,6 +155,78 @@ cross join (
     ('delayed', 'Delayed', '#fb7185', 40)
 ) as defaults(key, label, color, position)
 on conflict (project_id, key) do nothing;
+
+insert into public.project_task_types (project_id, key, label, color, position)
+select p.id, defaults.key, defaults.label, defaults.color, defaults.position
+from public.projects p
+cross join (
+  values
+    ('story', 'Story', '#60a5fa', 10),
+    ('defect', 'Defect', '#fb7185', 20),
+    ('epic', 'Epic', '#a78bfa', 30),
+    ('technical_task', 'Technical Task', '#34d399', 40),
+    ('review_task', 'Review Task', '#fbbf24', 50)
+) as defaults(key, label, color, position)
+on conflict (project_id, key) do nothing;
+
+with numbered as (
+  select id, project_id, row_number() over (partition by project_id order by created_at, id)::integer as rn
+  from public.tasks
+  where task_number is null
+)
+update public.tasks t
+set
+  task_number = numbered.rn,
+  task_key = p.project_key || '-' || numbered.rn::text
+from numbered
+join public.projects p on p.id = numbered.project_id
+where t.id = numbered.id;
+
+update public.projects p
+set next_task_number = greatest(
+  coalesce((select max(task_number) + 1 from public.tasks t where t.project_id = p.id), 1),
+  p.next_task_number
+);
+
+create or replace function public.assign_task_identity()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  project_prefix text;
+  next_number integer;
+begin
+  if new.task_number is null then
+    update public.projects
+    set next_task_number = next_task_number + 1
+    where id = new.project_id
+    returning project_key, next_task_number - 1 into project_prefix, next_number;
+
+    new.task_number := next_number;
+  else
+    select project_key into project_prefix
+    from public.projects
+    where id = new.project_id;
+  end if;
+
+  if new.task_key is null or length(trim(new.task_key)) = 0 then
+    new.task_key := project_prefix || '-' || new.task_number::text;
+  end if;
+
+  if new.task_type_key is null or length(trim(new.task_type_key)) = 0 then
+    new.task_type_key := 'story';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists tasks_assign_identity on public.tasks;
+create trigger tasks_assign_identity
+before insert on public.tasks
+for each row execute function public.assign_task_identity();
 
 create or replace function public.get_project_role(target_project_id uuid)
 returns public.project_role
@@ -163,6 +305,15 @@ begin
     (new.id, 'in_progress', 'In Progress', '#60a5fa', 20),
     (new.id, 'done', 'Done', '#34d399', 30),
     (new.id, 'delayed', 'Delayed', '#fb7185', 40)
+  on conflict do nothing;
+
+  insert into public.project_task_types (project_id, key, label, color, position)
+  values
+    (new.id, 'story', 'Story', '#60a5fa', 10),
+    (new.id, 'defect', 'Defect', '#fb7185', 20),
+    (new.id, 'epic', 'Epic', '#a78bfa', 30),
+    (new.id, 'technical_task', 'Technical Task', '#34d399', 40),
+    (new.id, 'review_task', 'Review Task', '#fbbf24', 50)
   on conflict do nothing;
 
   return new;
@@ -263,12 +414,13 @@ begin
     raise exception 'Authentication required.';
   end if;
 
-  insert into public.projects (name, description, owner_id, version)
+  insert into public.projects (name, description, owner_id, version, project_key)
   values (
     project_name,
     nullif(project_description, ''),
     auth.uid(),
-    nullif(initial_version, '')
+    nullif(initial_version, ''),
+    public.make_project_key(project_name)
   )
   returning id into new_project_id;
 
@@ -281,6 +433,7 @@ alter table public.project_members enable row level security;
 alter table public.tasks enable row level security;
 alter table public.versions enable row level security;
 alter table public.project_statuses enable row level security;
+alter table public.project_task_types enable row level security;
 
 drop policy if exists "Project members can view projects" on public.projects;
 create policy "Project members can view projects"
@@ -385,4 +538,25 @@ with check (public.can_manage_project(project_id));
 drop policy if exists "Managers can delete statuses" on public.project_statuses;
 create policy "Managers can delete statuses"
 on public.project_statuses for delete to authenticated
+using (public.can_manage_project(project_id));
+
+drop policy if exists "Members can view task types" on public.project_task_types;
+create policy "Members can view task types"
+on public.project_task_types for select to authenticated
+using (public.can_read_project(project_id));
+
+drop policy if exists "Managers can create task types" on public.project_task_types;
+create policy "Managers can create task types"
+on public.project_task_types for insert to authenticated
+with check (public.can_manage_project(project_id));
+
+drop policy if exists "Managers can update task types" on public.project_task_types;
+create policy "Managers can update task types"
+on public.project_task_types for update to authenticated
+using (public.can_manage_project(project_id))
+with check (public.can_manage_project(project_id));
+
+drop policy if exists "Managers can delete task types" on public.project_task_types;
+create policy "Managers can delete task types"
+on public.project_task_types for delete to authenticated
 using (public.can_manage_project(project_id));

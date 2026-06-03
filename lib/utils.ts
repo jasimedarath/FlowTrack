@@ -1,5 +1,5 @@
 import { type ClassValue, clsx } from "clsx";
-import { defaultStatuses, type ProjectStatus, type Task, type TaskStatus } from "@/lib/types";
+import { defaultStatuses, defaultTaskTypes, type ProjectStatus, type ProjectTaskType, type Task, type TaskStatus } from "@/lib/types";
 
 export function cn(...values: ClassValue[]) {
   return clsx(values);
@@ -7,6 +7,14 @@ export function cn(...values: ClassValue[]) {
 
 export function statusLabel(status: TaskStatus, statuses: ProjectStatus[] = []) {
   return statuses.find((item) => item.key === status)?.label ?? defaultStatuses.find((item) => item.key === status)?.label ?? status;
+}
+
+export function taskTypeLabel(typeKey: string, taskTypes: ProjectTaskType[] = []) {
+  return taskTypes.find((item) => item.key === typeKey)?.label ?? defaultTaskTypes.find((item) => item.key === typeKey)?.label ?? typeKey;
+}
+
+export function taskTypeColor(typeKey: string, taskTypes: ProjectTaskType[] = []) {
+  return taskTypes.find((item) => item.key === typeKey)?.color ?? defaultTaskTypes.find((item) => item.key === typeKey)?.color ?? "#94a3b8";
 }
 
 export function countByStatus(tasks: Task[], statuses: ProjectStatus[] = []) {
