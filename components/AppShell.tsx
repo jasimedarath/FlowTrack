@@ -2,7 +2,6 @@
 
 import { LogOut, Plus, FolderKanban } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
 import { ReactNode, useEffect, useState } from "react";
 import { Logo } from "@/components/Logo";
 import { supabase } from "@/lib/supabase";
@@ -10,15 +9,19 @@ import { cn } from "@/lib/utils";
 import type { Project } from "@/lib/types";
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const router = useRouter();
-  const pathname = usePathname();
   const [projects, setProjects] = useState<Project[]>([]);
   const [email, setEmail] = useState("");
+  const [pathname, setPathname] = useState("");
 
   useEffect(() => {
+    function updatePathname() {
+      setPathname(window.location.pathname);
+    }
+
+    setPathname(window.location.pathname);
     supabase.auth.getUser().then(({ data }) => {
       if (!data.user) {
-        router.replace("/login");
+        window.location.replace("/login");
         return;
       }
       setEmail(data.user.email ?? "");
@@ -28,11 +31,36 @@ export function AppShell({ children }: { children: ReactNode }) {
         .order("created_at", { ascending: false })
         .then(({ data: rows }) => setProjects((rows as Project[]) ?? []));
     });
-  }, [router, pathname]);
+
+    const originalPushState = window.history.pushState;
+    const originalReplaceState = window.history.replaceState;
+
+    window.history.pushState = function (...args) {
+      const result = originalPushState.apply(this, args as any);
+      window.dispatchEvent(new Event("locationchange"));
+      return result;
+    };
+
+    window.history.replaceState = function (...args) {
+      const result = originalReplaceState.apply(this, args as any);
+      window.dispatchEvent(new Event("locationchange"));
+      return result;
+    };
+
+    window.addEventListener("popstate", updatePathname);
+    window.addEventListener("locationchange", updatePathname);
+
+    return () => {
+      window.history.pushState = originalPushState;
+      window.history.replaceState = originalReplaceState;
+      window.removeEventListener("popstate", updatePathname);
+      window.removeEventListener("locationchange", updatePathname);
+    };
+  }, []);
 
   async function logout() {
     await supabase.auth.signOut();
-    router.replace("/login");
+    window.location.replace("/login");
   }
 
   return (
