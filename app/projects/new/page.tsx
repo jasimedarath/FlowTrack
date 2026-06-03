@@ -23,17 +23,17 @@ export default function NewProjectPage() {
       router.replace("/login");
       return;
     }
-    const { data, error: insertError } = await supabase
-      .from("projects")
-      .insert({ name, description, owner_id: userData.user.id, version })
-      .select("id")
-      .single();
+    const { data, error: insertError } = await supabase.rpc("create_project", {
+      project_name: name,
+      project_description: description,
+      initial_version: version
+    });
     if (insertError) {
-      setError(insertError.message);
+      setError(`${insertError.message} Signed in as: ${userData.user.id}`);
       setLoading(false);
       return;
     }
-    router.push(`/projects/${data.id}`);
+    router.push(`/projects/${data}`);
   }
 
   return (
