@@ -1,7 +1,18 @@
 create extension if not exists pgcrypto;
 
-create type public.project_role as enum ('owner', 'admin', 'member', 'viewer');
-create type public.task_status as enum ('pending', 'in_progress', 'done', 'delayed');
+do $$
+begin
+  create type public.project_role as enum ('owner', 'admin', 'member', 'viewer');
+exception
+  when duplicate_object then null;
+end $$;
+
+do $$
+begin
+  create type public.task_status as enum ('pending', 'in_progress', 'done', 'delayed');
+exception
+  when duplicate_object then null;
+end $$;
 
 create table if not exists public.projects (
   id uuid primary key default gen_random_uuid(),
@@ -194,6 +205,36 @@ begin
   insert into public.project_members (project_id, user_id, role)
   values (target_project_id, invited_user_id, invite_role)
   on conflict (project_id, user_id) do update set role = excluded.role;
+end;
+$$;
+
+create or replace function public.create_project(
+  project_name text,
+  project_description text,
+  initial_version text
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  new_project_id uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication required.';
+  end if;
+
+  insert into public.projects (name, description, owner_id, version)
+  values (
+    project_name,
+    nullif(project_description, ''),
+    auth.uid(),
+    nullif(initial_version, '')
+  )
+  returning id into new_project_id;
+
+  return new_project_id;
 end;
 $$;
 
