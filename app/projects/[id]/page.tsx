@@ -598,7 +598,10 @@ function BoardView({
                     <div className="flex items-center gap-2">
                       <button
                         className="rounded-full border border-white/10 bg-slate-900/70 p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
-                        onClick={() => toggleTaskCollapse(task.id)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleTaskCollapse(task.id);
+                        }}
                         aria-expanded={!isTaskCollapsed(task.id)}
                         title={isTaskCollapsed(task.id) ? "Expand task" : "Collapse task"}
                       >
@@ -607,14 +610,24 @@ function BoardView({
                       {editable && (
                         <button
                           className="text-slate-500 transition hover:text-indigo-300"
-                          onClick={() => onEditTask(task)}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onEditTask(task);
+                          }}
                           title="Edit task"
                         >
                           <Edit3 className="h-4 w-4" />
                         </button>
                       )}
                       {managerial && (
-                        <button className="text-slate-500 transition hover:text-rose-300" onClick={() => onDeleteTask(task.id)} title="Delete task">
+                        <button
+                          className="text-slate-500 transition hover:text-rose-300"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onDeleteTask(task.id);
+                          }}
+                          title="Delete task"
+                        >
                           <Trash2 className="h-4 w-4" />
                         </button>
                       )}
@@ -631,7 +644,12 @@ function BoardView({
                       </span>
                     </div>
                     {editable && (
-                      <select className="input mt-3" value={task.status} onChange={(event) => onUpdateStatus(task, event.target.value)}>
+                      <select
+                        className="input mt-3"
+                        value={task.status}
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={(event) => onUpdateStatus(task, event.target.value)}
+                      >
                         {statuses.map((item) => (
                           <option key={item.id} value={item.key}>
                             {statusLabel(item.key, statuses)}
@@ -661,6 +679,7 @@ function BoardView({
                       {editable && (
                         <form
                           className="mt-4 space-y-3"
+                          onClick={(event) => event.stopPropagation()}
                           onSubmit={(event: FormEvent<HTMLFormElement>) => {
                             event.preventDefault();
                             const content = (commentDrafts[task.id] ?? "").trim();
@@ -675,7 +694,7 @@ function BoardView({
                             onChange={(event) => setCommentDrafts((prev) => ({ ...prev, [task.id]: event.target.value }))}
                             placeholder="Add a comment..."
                           />
-                          <button type="submit" className="btn-primary w-full">
+                          <button type="submit" className="btn-primary w-full" onClick={(event) => event.stopPropagation()}>
                             <Save className="h-4 w-4" />
                             Post Comment
                           </button>
