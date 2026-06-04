@@ -2,7 +2,7 @@
 
 import { BarChart3, ChevronDown, ChevronUp, Edit3, Plus, Save, Settings, Trash2, Users, Workflow } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
-import { DragEvent, FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, DragEvent, FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { AppShell } from "@/components/AppShell";
 import { supabase } from "@/lib/supabase";
@@ -12,8 +12,10 @@ import {
   type Project,
   type ProjectStatus,
   type ProjectTaskType,
+  type ProjectTaskField,
   type Role,
   type Task,
+  type TaskComment,
   type TaskStatus,
   type Version
 } from "@/lib/types";
@@ -31,11 +33,14 @@ export default function ProjectPage() {
   const [members, setMembers] = useState<MemberWithEmail[]>([]);
   const [projectStatuses, setProjectStatuses] = useState<ProjectStatus[]>([]);
   const [taskTypes, setTaskTypes] = useState<ProjectTaskType[]>([]);
+  const [taskFields, setTaskFields] = useState<ProjectTaskField[]>([]);
   const [role, setRole] = useState<Role>("viewer");
   const [selectedVersion, setSelectedVersion] = useState("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [tab, setTab] = useState<Tab>("board");
   const [taskModalOpen, setTaskModalOpen] = useState(false);
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
+  const [comments, setComments] = useState<TaskComment[]>([]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
 
@@ -52,22 +57,34 @@ export default function ProjectPage() {
       return;
     }
 
-    const [{ data: projectRow }, { data: taskRows }, { data: versionRows }, { data: statusRows }, { data: typeRows }, { data: membership }] =
+    const [{ data: projectRow }, { data: taskRows }, { data: versionRows }, { data: statusRows }, { data: typeRows }, { data: fieldRows }, { data: membership }] =
       await Promise.all([
         supabase.from("projects").select("*").eq("id", projectId).single(),
         supabase.from("tasks").select("*").eq("project_id", projectId).order("created_at", { ascending: false }),
         supabase.from("versions").select("*").eq("project_id", projectId).order("created_at", { ascending: false }),
         supabase.from("project_statuses").select("*").eq("project_id", projectId).order("position", { ascending: true }),
         supabase.from("project_task_types").select("*").eq("project_id", projectId).order("position", { ascending: true }),
+        supabase.from("project_task_fields").select("*").eq("project_id", projectId).order("position", { ascending: true }),
         supabase.from("project_members").select("*").eq("project_id", projectId).eq("user_id", userData.user.id).single()
       ]);
 
+    const fetchedTasks = (taskRows as Task[]) ?? [];
     setProject(projectRow as Project);
-    setTasks((taskRows as Task[]) ?? []);
+    setTasks(fetchedTasks);
     setVersions((versionRows as Version[]) ?? []);
     setProjectStatuses((statusRows as ProjectStatus[]) ?? []);
     setTaskTypes((typeRows as ProjectTaskType[]) ?? []);
+    setTaskFields((fieldRows as ProjectTaskField[]) ?? []);
     if (membership) setRole(membership.role as Role);
+
+    const taskIds = fetchedTasks.map((task) => task.id);
+    if (taskIds.length > 0) {
+      const { data: commentRows } = await supabase.from("comments").select("*").in("task_id", taskIds);
+      setComments((commentRows as TaskComment[]) ?? []);
+    } else {
+      setComments([]);
+    }
+
     await loadMembers();
     setLoading(false);
   }, [loadMembers, projectId, router]);
@@ -76,17 +93,33 @@ export default function ProjectPage() {
     loadProject();
   }, [loadProject]);
 
-  const filteredTasks = useMemo(
-    () => (selectedVersion === "all" ? tasks : tasks.filter((task) => task.version_tag === selectedVersion)),
-    [selectedVersion, tasks]
-  );
+  const filteredTasks = useMemo(() => {
+    let filtered = selectedVersion === "all" ? tasks : tasks.filter((task) => task.version_tag === selectedVersion);
+    if (searchQuery.trim()) {
+      const query = searchQuery.toLowerCase();
+      filtered = filtered.filter((task) =>
+        task.task_key?.toLowerCase().includes(query) ||
+        task.title.toLowerCase().includes(query) ||
+        task.description?.toLowerCase().includes(query)
+      );
+    }
+    return filtered;
+  }, [selectedVersion, tasks, searchQuery]);
   const chartData = useMemo(() => countByStatus(filteredTasks, projectStatuses), [filteredTasks, projectStatuses]);
   const editable = canEditTasks(role);
   const managerial = canManageProject(role);
 
   async function refreshTasks() {
     const { data } = await supabase.from("tasks").select("*").eq("project_id", projectId).order("created_at", { ascending: false });
-    setTasks((data as Task[]) ?? []);
+    const refreshedTasks = (data as Task[]) ?? [];
+    setTasks(refreshedTasks);
+    if (refreshedTasks.length > 0) {
+      const taskIds = refreshedTasks.map((task) => task.id);
+      const { data: commentRows } = await supabase.from("comments").select("*").in("task_id", taskIds);
+      setComments((commentRows as TaskComment[]) ?? []);
+    } else {
+      setComments([]);
+    }
   }
 
   async function saveTask(values: Partial<Task>, taskId?: string) {
@@ -108,6 +141,24 @@ export default function ProjectPage() {
     } else {
       setTaskModalOpen(false);
       setSelectedTask(null);
+      await refreshTasks();
+    }
+  }
+
+  async function addComment(taskId: string, content: string) {
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user) {
+      setMessage("Please sign in to add comments.");
+      return;
+    }
+    const { error } = await supabase.from("comments").insert({
+      task_id: taskId,
+      author_email: userData.user.email ?? "Unknown",
+      content
+    });
+    if (error) {
+      setMessage(error.message);
+    } else {
       await refreshTasks();
     }
   }
@@ -171,6 +222,13 @@ export default function ProjectPage() {
           <p className="mt-2 max-w-3xl text-sm text-muted">{project?.description || "No description"}</p>
         </div>
         <div className="flex flex-wrap gap-3">
+          <input
+            type="text"
+            className="input flex-1 min-w-64"
+            placeholder="Search by ID, title, or description..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
           <select className="input w-44" value={selectedVersion} onChange={(event) => setSelectedVersion(event.target.value)}>
             <option value="all">All versions</option>
             {versions.map((version) => (
@@ -207,18 +265,23 @@ export default function ProjectPage() {
 
       {tab === "board" && (
         <BoardView
+          projectId={projectId}
           chartData={chartData}
           editable={editable}
           managerial={managerial}
           filteredTasks={filteredTasks}
           statuses={projectStatuses}
           taskTypes={taskTypes}
+          members={members}
+          comments={comments}
           onDeleteTask={deleteTask}
           onUpdateStatus={updateStatus}
           onEditTask={(task) => {
             setSelectedTask(task);
             setTaskModalOpen(true);
           }}
+          onTaskClick={(task) => router.push(`/projects/${projectId}/tasks/${task.id}`)}
+          onCommentSubmit={addComment}
           onStatusReorder={reorderStatuses}
         />
       )}
@@ -231,6 +294,7 @@ export default function ProjectPage() {
           versions={versions}
           statuses={projectStatuses}
           taskTypes={taskTypes}
+          taskFields={taskFields}
           canDelete={role === "owner"}
           onDeleteProject={deleteProject}
           onMessage={setMessage}
@@ -244,6 +308,7 @@ export default function ProjectPage() {
           versions={versions}
           statuses={projectStatuses}
           taskTypes={taskTypes}
+          taskFields={taskFields}
           task={selectedTask}
           onClose={() => {
             setTaskModalOpen(false);
@@ -266,31 +331,42 @@ function TabButton({ active, icon, label, onClick }: { active: boolean; icon: Re
 }
 
 function BoardView({
+  projectId,
   chartData,
   editable,
   managerial,
   filteredTasks,
   statuses,
   taskTypes,
+  members,
+  comments,
   onDeleteTask,
   onUpdateStatus,
   onEditTask,
+  onTaskClick,
+  onCommentSubmit,
   onStatusReorder
 }: {
+  projectId: string;
   chartData: ReturnType<typeof countByStatus>;
   editable: boolean;
   managerial: boolean;
   filteredTasks: Task[];
   statuses: ProjectStatus[];
   taskTypes: ProjectTaskType[];
+  members: MemberWithEmail[];
+  comments: TaskComment[];
   onDeleteTask: (taskId: string) => Promise<void>;
   onUpdateStatus: (task: Task, status: TaskStatus) => Promise<void>;
   onEditTask: (task: Task) => void;
+  onTaskClick: (task: Task) => void;
+  onCommentSubmit: (taskId: string, content: string) => Promise<void>;
   onStatusReorder?: (orderedStatusKeys: string[]) => Promise<void>;
 }) {
   const [collapsedTasks, setCollapsedTasks] = useState<Record<string, boolean>>({});
   const [statusOrder, setStatusOrder] = useState<string[]>(statuses.map((status) => status.key));
   const [taskOrder, setTaskOrder] = useState<Record<string, string[]>>({});
+  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [dragType, setDragType] = useState<"status" | "task" | null>(null);
   const [dragSourceKey, setDragSourceKey] = useState<string | null>(null);
   const [dragTargetKey, setDragTargetKey] = useState<string | null>(null);
@@ -501,7 +577,10 @@ function BoardView({
                   onDragOver={handleTaskDragOver(task.id)}
                   onDrop={handleTaskDrop(task.id, status.key)}
                   onDragEnd={handleDragEnd}
-                  className={`group h-full rounded-xl border border-white/10 bg-slate-950/70 p-4 transition hover:-translate-y-0.5 hover:border-indigo-400/60 hover:bg-slate-950 ${dragType === "task" && dragTargetKey === task.id ? "ring-2 ring-indigo-500/50" : ""}`}
+                  onClick={() => {
+                    if (dragType === null) onTaskClick(task);
+                  }}
+                  className={`group h-full rounded-xl border border-white/10 bg-slate-950/70 p-4 transition hover:-translate-y-0.5 hover:border-indigo-400/60 hover:bg-slate-950 cursor-pointer ${dragType === "task" && dragTargetKey === task.id ? "ring-2 ring-indigo-500/50" : ""}`}
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div>
@@ -543,10 +622,13 @@ function BoardView({
                   </div>
 
                   <div className={isTaskCollapsed(task.id) ? "hidden" : "block"}>
-                    <p className="mt-3 line-clamp-3 text-xs text-slate-400">{task.description || "No description"}</p>
+                    <p className="mt-3 text-xs text-slate-400">{task.description || "No description"}</p>
                     <div className="mt-4 flex flex-wrap gap-2 text-xs text-slate-300">
                       {task.version_tag && <span className="rounded-full bg-white/8 px-2 py-1">{task.version_tag}</span>}
                       {task.due_date && <span className="rounded-full bg-white/8 px-2 py-1">{task.due_date}</span>}
+                      <span className="rounded-full bg-white/8 px-2 py-1">
+                        Assignee: {members.find((member) => member.user_id === task.assignee_id)?.email ?? "Unassigned"}
+                      </span>
                     </div>
                     {editable && (
                       <select className="input mt-3" value={task.status} onChange={(event) => onUpdateStatus(task, event.target.value)}>
@@ -557,6 +639,49 @@ function BoardView({
                         ))}
                       </select>
                     )}
+                    <div className="mt-4 rounded-2xl bg-slate-900/80 p-3 text-sm text-slate-200">
+                      <div className="mb-3 flex items-center justify-between gap-2">
+                        <span className="font-semibold">Comments</span>
+                        <span className="text-xs text-slate-400">{comments.filter((comment) => comment.task_id === task.id).length} total</span>
+                      </div>
+                      <div className="space-y-3">
+                        {comments.filter((comment) => comment.task_id === task.id).map((comment) => (
+                          <div key={comment.id} className="rounded-2xl border border-white/10 bg-slate-950 p-3">
+                            <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+                              <span>{comment.author_email}</span>
+                              <span>{new Date(comment.created_at).toLocaleString()}</span>
+                            </div>
+                            <p className="mt-2 text-sm text-slate-200">{comment.content}</p>
+                          </div>
+                        ))}
+                        {comments.filter((comment) => comment.task_id === task.id).length === 0 && (
+                          <p className="rounded-2xl border border-dashed border-white/10 bg-slate-950/70 p-3 text-xs text-slate-500">No comments yet.</p>
+                        )}
+                      </div>
+                      {editable && (
+                        <form
+                          className="mt-4 space-y-3"
+                          onSubmit={(event: FormEvent<HTMLFormElement>) => {
+                            event.preventDefault();
+                            const content = (commentDrafts[task.id] ?? "").trim();
+                            if (!content) return;
+                            onCommentSubmit(task.id, content);
+                            setCommentDrafts((prev) => ({ ...prev, [task.id]: "" }));
+                          }}
+                        >
+                          <textarea
+                            className="input h-24 w-full resize-none"
+                            value={commentDrafts[task.id] ?? ""}
+                            onChange={(event) => setCommentDrafts((prev) => ({ ...prev, [task.id]: event.target.value }))}
+                            placeholder="Add a comment..."
+                          />
+                          <button type="submit" className="btn-primary w-full">
+                            <Save className="h-4 w-4" />
+                            Post Comment
+                          </button>
+                        </form>
+                      )}
+                    </div>
                   </div>
                 </article>
               ))}
@@ -653,6 +778,7 @@ function SettingsView({
   versions,
   statuses,
   taskTypes,
+  taskFields,
   canDelete,
   onDeleteProject,
   onMessage,
@@ -662,6 +788,7 @@ function SettingsView({
   versions: Version[];
   statuses: ProjectStatus[];
   taskTypes: ProjectTaskType[];
+  taskFields: ProjectTaskField[];
   canDelete: boolean;
   onDeleteProject: () => Promise<void>;
   onMessage: (message: string) => void;
@@ -678,6 +805,11 @@ function SettingsView({
   const [typeLabelValue, setTypeLabelValue] = useState("");
   const [typeKey, setTypeKey] = useState("");
   const [typeColor, setTypeColor] = useState("#60a5fa");
+  const [fieldLabelValue, setFieldLabelValue] = useState("");
+  const [fieldKey, setFieldKey] = useState("");
+  const [fieldType, setFieldType] = useState("text");
+  const [fieldRequired, setFieldRequired] = useState(false);
+  const [fieldOptions, setFieldOptions] = useState("");
 
   async function saveProject(event: FormEvent) {
     event.preventDefault();
@@ -782,6 +914,43 @@ function SettingsView({
     else await onReload();
   }
 
+  async function addTaskField(event: FormEvent) {
+    event.preventDefault();
+    const key = (fieldKey || fieldLabelValue).trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+    const nextPosition = Math.max(0, ...taskFields.map((field) => field.position)) + 10;
+    const optionsList = fieldOptions.trim() ? fieldOptions.split(",").map((option) => option.trim()).filter(Boolean) : null;
+    const { error } = await supabase.from("project_task_fields").insert({
+      project_id: project.id,
+      key,
+      label: fieldLabelValue,
+      field_type: fieldType,
+      required: fieldRequired,
+      options: optionsList,
+      position: nextPosition
+    });
+    if (error) onMessage(error.message);
+    else {
+      setFieldLabelValue("");
+      setFieldKey("");
+      setFieldType("text");
+      setFieldRequired(false);
+      setFieldOptions("");
+      await onReload();
+    }
+  }
+
+  async function updateTaskField(field: ProjectTaskField, updates: Partial<ProjectTaskField>) {
+    const { error } = await supabase.from("project_task_fields").update(updates).eq("id", field.id);
+    if (error) onMessage(error.message);
+    else await onReload();
+  }
+
+  async function deleteTaskField(field: ProjectTaskField) {
+    const { error } = await supabase.from("project_task_fields").delete().eq("id", field.id);
+    if (error) onMessage(error.message);
+    else await onReload();
+  }
+
   return (
     <section className="grid gap-6 xl:grid-cols-2">
       <form onSubmit={saveProject} className="card space-y-4 p-5">
@@ -861,6 +1030,52 @@ function SettingsView({
           ))}
         </div>
       </div>
+
+      <div className="card space-y-4 p-5 xl:col-span-2">
+        <h2 className="text-lg font-semibold">Task Fields</h2>
+        <form onSubmit={addTaskField} className="grid gap-3 md:grid-cols-[1fr_1fr_1fr_120px_auto]">
+          <input className="input" placeholder="Field label" value={fieldLabelValue} onChange={(event) => setFieldLabelValue(event.target.value)} required />
+          <input className="input" placeholder="field_key" value={fieldKey} onChange={(event) => setFieldKey(event.target.value)} />
+          <select className="input" value={fieldType} onChange={(event) => setFieldType(event.target.value)}>
+            <option value="text">Text</option>
+            <option value="textarea">Textarea</option>
+            <option value="date">Date</option>
+            <option value="number">Number</option>
+            <option value="select">Select</option>
+          </select>
+          <label className="flex items-center gap-2 text-sm text-slate-300">
+            <input type="checkbox" checked={fieldRequired} onChange={(event) => setFieldRequired(event.target.checked)} />
+            Required
+          </label>
+          <button className="btn-primary">Add Field</button>
+        </form>
+        {fieldType === "select" && (
+          <div className="grid gap-3">
+            <label className="text-sm text-slate-400">Select options (comma separated)</label>
+            <input className="input" value={fieldOptions} onChange={(event) => setFieldOptions(event.target.value)} placeholder="Option A, Option B, Option C" />
+          </div>
+        )}
+        <div className="grid gap-3 md:grid-cols-2">
+          {taskFields.map((field) => (
+            <div key={field.id} className="grid gap-3 rounded-lg border border-white/10 bg-slate-950/40 p-3 md:grid-cols-[1fr_120px_120px_48px]">
+              <input className="input" defaultValue={field.label} onBlur={(event) => event.target.value !== field.label && updateTaskField(field, { label: event.target.value })} />
+              <select className="input h-10" defaultValue={field.field_type} onBlur={(event) => event.target.value !== field.field_type && updateTaskField(field, { field_type: event.target.value })}>
+                <option value="text">Text</option>
+                <option value="textarea">Textarea</option>
+                <option value="date">Date</option>
+                <option value="number">Number</option>
+                <option value="select">Select</option>
+              </select>
+              <button className={`btn-ghost px-3 ${field.required ? "text-emerald-300" : "text-slate-300"}`} onClick={() => updateTaskField(field, { required: !field.required })}>
+                {field.required ? "Required" : "Optional"}
+              </button>
+              <button className="btn-ghost px-3 text-rose-200" onClick={() => deleteTaskField(field)} title="Delete field">
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
     </section>
   );
 }
@@ -882,6 +1097,7 @@ function TaskModal({
   versions,
   statuses,
   taskTypes,
+  taskFields,
   task,
   onClose,
   onSubmit
@@ -890,6 +1106,7 @@ function TaskModal({
   versions: Version[];
   statuses: ProjectStatus[];
   taskTypes: ProjectTaskType[];
+  taskFields: ProjectTaskField[];
   task?: Task | null;
   onClose: () => void;
   onSubmit: (values: Partial<Task>, taskId?: string) => Promise<void>;
@@ -901,6 +1118,7 @@ function TaskModal({
   const [assigneeId, setAssigneeId] = useState(task?.assignee_id ?? "");
   const [dueDate, setDueDate] = useState(task?.due_date ?? "");
   const [versionTag, setVersionTag] = useState(task?.version_tag ?? versions[0]?.tag ?? "");
+  const [customFields, setCustomFields] = useState<Record<string, any>>(task?.custom_fields ?? {});
 
   useEffect(() => {
     setTitle(task?.title ?? "");
@@ -910,6 +1128,7 @@ function TaskModal({
     setAssigneeId(task?.assignee_id ?? "");
     setDueDate(task?.due_date ?? "");
     setVersionTag(task?.version_tag ?? versions[0]?.tag ?? "");
+    setCustomFields(task?.custom_fields ?? {});
   }, [task, statuses, taskTypes, versions]);
 
   async function submit(event: FormEvent) {
@@ -922,7 +1141,8 @@ function TaskModal({
         task_type_key: taskTypeKey,
         assignee_id: assigneeId || null,
         due_date: dueDate || null,
-        version_tag: versionTag || null
+        version_tag: versionTag || null,
+        custom_fields: customFields
       },
       task?.id
     );
@@ -970,6 +1190,52 @@ function TaskModal({
             ))}
           </datalist>
         </div>
+        {taskFields.length > 0 && (
+          <div className="grid gap-4">
+            <h3 className="text-base font-semibold">Custom fields</h3>
+            {taskFields.map((field) => {
+              const value = customFields[field.key] ?? "";
+              const sharedProps = {
+                id: `custom-field-${field.key}`,
+                className: "input",
+                value,
+                required: field.required,
+                onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
+                  setCustomFields((current) => ({
+                    ...current,
+                    [field.key]: field.field_type === "number" ? event.target.value : event.target.value
+                  }));
+                }
+              };
+
+              return (
+                <div key={field.id} className="grid gap-2">
+                  <label htmlFor={sharedProps.id} className="text-sm text-slate-300">
+                    {field.label}
+                    {field.required ? " *" : ""}
+                  </label>
+                  {field.field_type === "textarea" ? (
+                    <textarea {...sharedProps} className="input min-h-24" />
+                  ) : field.field_type === "select" ? (
+                    <select {...sharedProps}>
+                      <option value="">Select an option</option>
+                      {(field.options ?? []).map((option) => (
+                        <option key={option} value={option}>
+                          {option}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      {...sharedProps}
+                      type={field.field_type === "date" ? "date" : field.field_type === "number" ? "number" : "text"}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
         <button className="btn-primary w-full">{task ? "Save changes" : "Create task"}</button>
       </form>
     </div>

@@ -79,12 +79,31 @@ create table if not exists public.tasks (
   assignee_id uuid references auth.users(id) on delete set null,
   due_date date,
   version_tag text,
+  acceptance_criteria text,
+  fix_version text,
+  fix_information text,
+  resolution_details text,
+  root_cause text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.comments (
+  id uuid primary key default gen_random_uuid(),
+  task_id uuid not null references public.tasks(id) on delete cascade,
+  author_email text not null,
+  content text not null,
   created_at timestamptz not null default now()
 );
 
 alter table public.tasks add column if not exists task_key text;
 alter table public.tasks add column if not exists task_number integer;
 alter table public.tasks add column if not exists task_type_key text not null default 'story';
+alter table public.tasks add column if not exists acceptance_criteria text;
+alter table public.tasks add column if not exists fix_version text;
+alter table public.tasks add column if not exists fix_information text;
+alter table public.tasks add column if not exists resolution_details text;
+alter table public.tasks add column if not exists root_cause text;
+alter table public.tasks add column if not exists custom_fields jsonb;
 
 alter table public.tasks
 alter column status type text using status::text;
@@ -123,16 +142,43 @@ create table if not exists public.project_task_types (
   unique (project_id, key)
 );
 
+create table if not exists public.project_task_fields (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id) on delete cascade,
+  key text not null,
+  label text not null,
+  field_type text not null default 'text',
+  required boolean not null default false,
+  options jsonb,
+  position integer not null default 100,
+  created_at timestamptz not null default now(),
+  unique (project_id, key)
+);
+
 do $$
 begin
-  alter table public.tasks add constraint tasks_project_task_number_unique unique (project_id, task_number);
+  if not exists (
+    select 1
+    from pg_constraint
+    where conname = 'tasks_project_task_number_unique'
+      and conrelid = 'public.tasks'::regclass
+  ) then
+    alter table public.tasks add constraint tasks_project_task_number_unique unique (project_id, task_number);
+  end if;
 exception
   when duplicate_object then null;
 end $$;
 
 do $$
 begin
-  alter table public.tasks add constraint tasks_project_task_key_unique unique (project_id, task_key);
+  if not exists (
+    select 1
+    from pg_constraint
+    where conname = 'tasks_project_task_key_unique'
+      and conrelid = 'public.tasks'::regclass
+  ) then
+    alter table public.tasks add constraint tasks_project_task_key_unique unique (project_id, task_key);
+  end if;
 exception
   when duplicate_object then null;
 end $$;
@@ -434,6 +480,7 @@ alter table public.tasks enable row level security;
 alter table public.versions enable row level security;
 alter table public.project_statuses enable row level security;
 alter table public.project_task_types enable row level security;
+alter table public.project_task_fields enable row level security;
 
 drop policy if exists "Project members can view projects" on public.projects;
 create policy "Project members can view projects"
@@ -560,3 +607,50 @@ drop policy if exists "Managers can delete task types" on public.project_task_ty
 create policy "Managers can delete task types"
 on public.project_task_types for delete to authenticated
 using (public.can_manage_project(project_id));
+
+drop policy if exists "Members can view task fields" on public.project_task_fields;
+create policy "Members can view task fields"
+on public.project_task_fields for select to authenticated
+using (public.can_read_project(project_id));
+
+drop policy if exists "Managers can create task fields" on public.project_task_fields;
+create policy "Managers can create task fields"
+on public.project_task_fields for insert to authenticated
+with check (public.can_manage_project(project_id));
+
+drop policy if exists "Managers can update task fields" on public.project_task_fields;
+create policy "Managers can update task fields"
+on public.project_task_fields for update to authenticated
+using (public.can_manage_project(project_id))
+with check (public.can_manage_project(project_id));
+
+drop policy if exists "Managers can delete task fields" on public.project_task_fields;
+create policy "Managers can delete task fields"
+on public.project_task_fields for delete to authenticated
+using (public.can_manage_project(project_id));
+
+alter table public.comments enable row level security;
+
+drop policy if exists "Members can view comments" on public.comments;
+create policy "Members can view comments"
+on public.comments for select to authenticated
+using (
+  exists (
+    select 1
+    from public.tasks t
+    where t.id = public.comments.task_id
+      and public.can_read_project(t.project_id)
+  )
+);
+
+drop policy if exists "Members can create comments" on public.comments;
+create policy "Members can create comments"
+on public.comments for insert to authenticated
+with check (
+  exists (
+    select 1
+    from public.tasks t
+    where t.id = public.comments.task_id
+      and public.can_read_project(t.project_id)
+  )
+);

@@ -30,6 +30,32 @@ export type Task = {
   assignee_id: string | null;
   due_date: string | null;
   version_tag: string | null;
+  acceptance_criteria: string | null;
+  fix_version: string | null;
+  fix_information: string | null;
+  resolution_details: string | null;
+  root_cause: string | null;
+  custom_fields: Record<string, any> | null;
+  created_at: string;
+};
+
+export type ProjectTaskField = {
+  id: string;
+  project_id: string;
+  key: string;
+  label: string;
+  field_type: string;
+  required: boolean;
+  options: string[] | null;
+  position: number;
+  created_at: string;
+};
+
+export type TaskComment = {
+  id: string;
+  task_id: string;
+  author_email: string;
+  content: string;
   created_at: string;
 };
 
