@@ -44,7 +44,7 @@ export default function LoginPage() {
         <form onSubmit={submit} className="card space-y-5 p-6">
           <div>
             <h1 className="text-2xl font-semibold">{isSignup ? "Create account" : "Sign in"}</h1>
-            <p className="mt-2 text-sm text-muted">Email/password access backed by Supabase Auth.</p>
+            {/* <p className="mt-2 text-sm text-muted">Email/password access backed by Supabase Auth.</p> */}
           </div>
           {!isSupabaseConfigured && (
             <div className="rounded-md border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-100">
